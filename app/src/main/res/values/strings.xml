@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AI Call Assistant</string>
+    <string name="channel_screening_name">Call Screening Alerts</string>
+    <string name="channel_screening_desc">Incoming call detection alerts from CallScreeningService</string>
+    <string name="channel_incall_name">Active &amp; Incoming Calls</string>
+    <string name="channel_incall_desc">Ongoing and incoming call notifications when acting as Default Dialer</string>
+</resources>

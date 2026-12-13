@@ -1,0 +1,726 @@
+package com.callassistant.ai
+
+import android.os.Bundle
+import android.telecom.Call
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.callassistant.ai.telecom.ActiveCallUiState
+import com.callassistant.ai.telecom.AssistantInCallService
+import com.callassistant.ai.ui.theme.CallAssistantTheme
+import com.callassistant.ai.ui.theme.GlassPalette
+import com.callassistant.ai.ui.theme.LiquidGlassBackdrop
+import com.callassistant.ai.ui.theme.LiquidGlassCard
+import com.callassistant.ai.ui.theme.LiquidGlassPill
+import com.callassistant.ai.ui.theme.bouncyGlowClick
+import kotlinx.coroutines.delay
+
+class IncomingCallActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+
+        setContent {
+            CallAssistantTheme {
+                val callState by AssistantInCallService.activeCallUiState.collectAsState()
+
+                LaunchedEffect(callState) {
+                    if (callState == null) {
+                        finish()
+                    }
+                }
+
+                LiquidGlassBackdrop(intense = true, animateOrbs = true) {
+                    callState?.let { state ->
+                        LiquidIncomingCallContent(callState = state)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiquidIncomingCallContent(callState: ActiveCallUiState) {
+    val isRinging = callState.state == Call.STATE_RINGING
+    val isConnectedOrHold = callState.state == Call.STATE_ACTIVE || callState.state == Call.STATE_HOLDING
+
+    var showKeypad by remember { mutableStateOf(false) }
+    var dtmfBuffer by remember { mutableStateOf("") }
+
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+
+    val cardScale by animateFloatAsState(
+        targetValue = if (entered) 1f else 0.94f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "fluid_card_scale"
+    )
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "fluid_card_alpha"
+    )
+
+    var elapsedSeconds by remember(callState.connectedAtMillis) { mutableLongStateOf(0L) }
+    LaunchedEffect(isConnectedOrHold, callState.connectedAtMillis) {
+        val connectedAt = callState.connectedAtMillis
+        if (isConnectedOrHold && connectedAt != null) {
+            while (true) {
+                elapsedSeconds = ((System.currentTimeMillis() - connectedAt) / 1000L).coerceAtLeast(0L)
+                delay(1000L)
+            }
+        } else {
+            elapsedSeconds = 0L
+        }
+    }
+
+    val statusBadgeText = when {
+        callState.isOnHold -> "On Hold • %02d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60)
+        isConnectedOrHold -> "%02d:%02d • Connected".format(elapsedSeconds / 60, elapsedSeconds % 60)
+        isRinging && callState.autoPickupSecondsRemaining != null ->
+            "AI auto-pickup in ${callState.autoPickupSecondsRemaining}s"
+        else -> callState.statusLabel
+    }
+
+    val primaryTitle = callState.callerName ?: callState.phoneNumber
+    val secondarySubtitle = if (callState.callerName != null) callState.phoneNumber else "Mobile • Cellular"
+    val initials = remember(primaryTitle) { extractInitials(primaryTitle) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Top Fluid Status Pill
+        LiquidGlassPill(
+            text = "AI Call Assistant • $statusBadgeText",
+            accentColor = when {
+                callState.isOnHold -> GlassPalette.AccentGold
+                isConnectedOrHold -> GlassPalette.AccentEmerald
+                else -> GlassPalette.AccentGoldSoft
+            }
+        )
+
+        // Fixed-weight middle area eliminates layout jitter when toggling Keypad
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(vertical = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            LiquidGlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        scaleX = cardScale
+                        scaleY = cardScale
+                        alpha = cardAlpha
+                    },
+                cornerRadius = 34.dp,
+                tintAlpha = 0.14f,
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 22.dp)
+            ) {
+                AnimatedContent(
+                    targetState = showKeypad && isConnectedOrHold,
+                    transitionSpec = {
+                        (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.96f, animationSpec = tween(240, easing = FastOutSlowInEasing)))
+                            .togetherWith(
+                                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                                    scaleOut(targetScale = 0.96f, animationSpec = tween(180, easing = FastOutSlowInEasing))
+                            )
+                    },
+                    label = "caller_keypad_smooth"
+                ) { keypadOpen ->
+                    if (!keypadOpen) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            LiquidGlassAvatar(
+                                initials = initials,
+                                pulse = isRinging
+                            )
+                            Spacer(modifier = Modifier.height(18.dp))
+                            Text(
+                                text = primaryTitle,
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                textAlign = TextAlign.Center,
+                                letterSpacing = (-0.5).sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = secondarySubtitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White.copy(alpha = 0.72f),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = primaryTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.88f),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = dtmfBuffer.ifEmpty { secondarySubtitle },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = GlassPalette.AccentGold,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            LiquidDtmfKeypad(
+                                onDigitPress = { digit ->
+                                    dtmfBuffer = (dtmfBuffer + digit).takeLast(18)
+                                    AssistantInCallService.sendDtmfTone(digit)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Fluid Dock — Answer/Decline or Active Dialer Controls
+        AnimatedContent(
+            targetState = isRinging,
+            transitionSpec = {
+                fadeIn(tween(240, easing = FastOutSlowInEasing))
+                    .togetherWith(fadeOut(tween(180, easing = FastOutSlowInEasing)))
+            },
+            label = "call_dock_transition"
+        ) { ringing ->
+            if (ringing) {
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    cornerRadius = 42.dp,
+                    tintAlpha = 0.16f,
+                    contentPadding = PaddingValues(horizontal = 32.dp, vertical = 22.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RefinedCallOrbButton(
+                            label = "Decline",
+                            iconRes = R.drawable.ic_call_decline,
+                            tint = Color(0xFFEF4444),
+                            pulse = false,
+                            onClick = { AssistantInCallService.rejectOrDisconnectCurrentCall() }
+                        )
+
+                        RefinedCallOrbButton(
+                            label = "Answer",
+                            iconRes = R.drawable.ic_call_answer,
+                            tint = Color(0xFF22C55E),
+                            pulse = true,
+                            onClick = { AssistantInCallService.answerCurrentCall() }
+                        )
+                    }
+                }
+            } else {
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    cornerRadius = 36.dp,
+                    tintAlpha = 0.16f,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 18.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            DialerControlTile(
+                                label = if (callState.isMuted) "Unmute" else "Mute",
+                                iconRes = if (callState.isMuted) R.drawable.ic_mic_off else R.drawable.ic_mic_on,
+                                isActive = callState.isMuted,
+                                onClick = { AssistantInCallService.toggleMute() }
+                            )
+                            DialerControlTile(
+                                label = "Keypad",
+                                iconRes = R.drawable.ic_dialpad,
+                                isActive = showKeypad,
+                                onClick = { showKeypad = !showKeypad }
+                            )
+                            DialerControlTile(
+                                label = "Speaker",
+                                iconRes = R.drawable.ic_speaker,
+                                isActive = callState.isSpeakerOn,
+                                onClick = { AssistantInCallService.toggleSpeaker() }
+                            )
+                            DialerControlTile(
+                                label = if (callState.isOnHold) "Resume" else "Hold",
+                                iconRes = R.drawable.ic_hold,
+                                isActive = callState.isOnHold,
+                                enabled = callState.canHold || callState.isOnHold,
+                                onClick = { AssistantInCallService.toggleHold() }
+                            )
+                        }
+
+                        // Bluetooth tile appears ONLY when a Bluetooth audio device is connected
+                        if (callState.hasBluetoothRoute) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                DialerControlTile(
+                                    label = if (callState.isBluetoothActive) "BT Active" else "Bluetooth",
+                                    iconRes = R.drawable.ic_audio_route,
+                                    isActive = callState.isBluetoothActive,
+                                    onClick = { AssistantInCallService.toggleBluetooth() }
+                                )
+                            }
+                        }
+
+                        RefinedCallOrbButton(
+                            label = "End Call",
+                            iconRes = R.drawable.ic_call_decline,
+                            tint = Color(0xFFEF4444),
+                            pulse = false,
+                            onClick = { AssistantInCallService.rejectOrDisconnectCurrentCall() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiquidGlassAvatar(
+    initials: String,
+    pulse: Boolean
+) {
+    val transition = rememberInfiniteTransition(label = "avatar_fluid")
+    val ring1Scale by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.38f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ring1_scale"
+    )
+    val ring1Alpha by transition.animateFloat(
+        initialValue = 0.50f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ring1_alpha"
+    )
+    val ring2Scale by transition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.24f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, delayMillis = 450, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ring2_scale"
+    )
+    val ring2Alpha by transition.animateFloat(
+        initialValue = 0.36f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, delayMillis = 450, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ring2_alpha"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(124.dp)
+    ) {
+        if (pulse) {
+            Box(
+                modifier = Modifier
+                    .size(100.dp)
+                    .scale(ring1Scale)
+                    .border(
+                        width = 1.6.dp,
+                        color = GlassPalette.AccentGold.copy(alpha = ring1Alpha),
+                        shape = CircleShape
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .size(100.dp)
+                    .scale(ring2Scale)
+                    .border(
+                        width = 1.2.dp,
+                        color = GlassPalette.AccentRose.copy(alpha = ring2Alpha),
+                        shape = CircleShape
+                    )
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(100.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.30f),
+                            GlassPalette.AccentAmber.copy(alpha = 0.24f),
+                            GlassPalette.AccentRose.copy(alpha = 0.18f)
+                        ),
+                        center = Offset(30f, 25f)
+                    )
+                )
+                .border(
+                    width = 1.4.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.78f),
+                            Color.White.copy(alpha = 0.14f),
+                            GlassPalette.AccentGold.copy(alpha = 0.48f)
+                        )
+                    ),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = initials,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+private fun RefinedCallOrbButton(
+    label: String,
+    @DrawableRes iconRes: Int,
+    tint: Color,
+    pulse: Boolean,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "orb_press_scale"
+    )
+
+    val transition = rememberInfiniteTransition(label = "orb_breathe")
+    val breatheScale by if (pulse) {
+        transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.07f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(950, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "breathe"
+        )
+    } else {
+        remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(76.dp)
+                .scale(pressScale * breatheScale)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(76.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = if (pulse) 0.28f else 0.18f))
+            )
+            Box(
+                modifier = Modifier
+                    .size(68.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                tint.copy(alpha = 0.88f),
+                                tint.copy(alpha = 0.56f)
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.4.dp,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.82f),
+                                Color.White.copy(alpha = 0.22f),
+                                tint.copy(alpha = 0.55f)
+                            )
+                        ),
+                        shape = CircleShape
+                    )
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = iconRes),
+                    contentDescription = label,
+                    modifier = Modifier.size(30.dp),
+                    colorFilter = ColorFilter.tint(Color.White)
+                )
+            }
+        }
+
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White.copy(alpha = 0.90f)
+        )
+    }
+}
+
+@Composable
+private fun DialerControlTile(
+    label: String,
+    @DrawableRes iconRes: Int,
+    isActive: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "tile_press"
+    )
+
+    val containerBrush = if (isActive) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.94f),
+                GlassPalette.AccentGoldSoft.copy(alpha = 0.88f)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = if (enabled) 0.18f else 0.07f),
+                Color.White.copy(alpha = if (enabled) 0.08f else 0.03f)
+            )
+        )
+    }
+
+    val iconTint = when {
+        !enabled -> Color.White.copy(alpha = 0.35f)
+        isActive -> Color(0xFF1A1421)
+        else -> Color.White
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .scale(scale)
+            .padding(horizontal = 4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(58.dp)
+                .bouncyGlowClick(
+                    enabled = enabled,
+                    pressScale = 0.89f,
+                    glowColor = GlassPalette.AccentGold,
+                    glowAlphaMax = 0.48f,
+                    shape = CircleShape,
+                    onClick = onClick
+                )
+                .background(containerBrush, CircleShape)
+                .border(
+                    width = 1.1.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (enabled) 0.65f else 0.18f),
+                            Color.White.copy(alpha = if (enabled) 0.16f else 0.08f)
+                        )
+                    ),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = iconRes),
+                contentDescription = label,
+                modifier = Modifier.size(23.dp),
+                colorFilter = ColorFilter.tint(iconTint)
+            )
+        }
+
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+            color = Color.White.copy(alpha = if (enabled) 0.88f else 0.40f)
+        )
+    }
+}
+
+@Composable
+private fun LiquidDtmfKeypad(onDigitPress: (Char) -> Unit) {
+    val rows = remember {
+        listOf(
+            listOf('1', '2', '3'),
+            listOf('4', '5', '6'),
+            listOf('7', '8', '9'),
+            listOf('*', '0', '#')
+        )
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        rows.forEach { row ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                row.forEach { digit ->
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(27.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(
+                                width = 0.9.dp,
+                                color = Color.White.copy(alpha = 0.36f),
+                                shape = CircleShape
+                            )
+                            .clickable { onDigitPress(digit) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = digit.toString(),
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun extractInitials(display: String): String {
+    val words = display.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return when {
+        words.isEmpty() -> "?"
+        words.size == 1 -> words[0].take(2).uppercase()
+        else -> "${words.first().first()}${words.last().first()}".uppercase()
+    }
+}

@@ -1,0 +1,31 @@
+# Build outputs & Gradle
+.gradle/
+build/
+app/build/
+voice-ai-core/build/
+.kotlin/
+local.properties
+
+# Keep release APK artifacts tracked for direct GitHub README download
+!releases/
+!releases/*.apk
+
+# Secrets & local runtime environments (NEVER commit API keys or local test state)
+.env
+**/.env
+*.jks
+*.keystore
+signing.properties
+
+# Python & Node sidecars
+voice-agent/.venv/
+**/__pycache__/
+*.pyc
+voip-bridge/node_modules/
+
+# IDE & temporary logs
+.idea/
+*.iml
+*.log
+.DS_Store
+Thumbs.db

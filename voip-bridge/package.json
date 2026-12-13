@@ -1,0 +1,12 @@
+{
+  "name": "call-assistant-voip-bridge",
+  "version": "1.0.0",
+  "description": "Phase 4 silent carrier/VoIP bridge WebSocket relay for Android AI Call Assistant",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

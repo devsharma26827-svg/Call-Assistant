@@ -1,21 +1,29 @@
-MIT License
+Proprietary Source-Available & Non-Modification License
 
-Copyright (c) 2026 Dev Sharma
+Copyright (c) 2026 Dev Sharma. All Rights Reserved.
+Original Author & Creator: Dev Sharma (Call Assistant / AI Call Assistant)
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. Ownership & Attribution
+This repository, including all source code, documentation, UI designs, audio
+pipelines, architecture, and compiled APK binaries ("Software"), is the sole
+intellectual property of Dev Sharma. Any permitted reference, demonstration, or
+personal evaluation MUST prominently retain the original author attribution:
+"Created by Dev Sharma".
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+2. Permitted Use (Unmodified Only)
+Permission is granted solely to view, download the official release APK, and
+run the unmodified Software for personal, non-commercial evaluation and testing,
+provided that this copyright notice and attribution to Dev Sharma remain intact.
 
+3. Strict Restrictions (No Modifications, No Rebranding, No Redistribution)
+Without prior express written permission from Dev Sharma, you MAY NOT:
+- Modify, alter, edit, fork for re-release, or create derivative works from
+  any part of the Software or its source code.
+- Remove, obscure, or replace Dev Sharma's name, copyright notices, or branding.
+- Redistribute, republish, sublicense, sell, or bundle this Software (modified
+  or unmodified) in any commercial or public product.
+
+4. Disclaimer of Warranty
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+IMPLIED. IN NO EVENT SHALL DEV SHARMA BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER
+LIABILITY ARISING FROM USE OF THE SOFTWARE.

@@ -142,6 +142,12 @@ Optional LiveKit / Bridge sidecars:
 
 ---
 
-## License
+## License & Ownership
 
-Released under the [MIT License](./LICENSE).
+**Proprietary Source-Available & Non-Modification License** — **Copyright © 2026 Dev Sharma. All Rights Reserved.**
+
+- **Original Author:** Dev Sharma (attribution must always remain intact).
+- **Allowed:** Viewing source and running unmodified builds/APK for personal non-commercial testing.
+- **Not Allowed:** Modifying the code, creating derivative works, rebranding, or redistributing/selling without Dev Sharma's prior written permission.
+
+See [`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE) for exact terms.

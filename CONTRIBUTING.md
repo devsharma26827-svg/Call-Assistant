@@ -1,6 +1,6 @@
 # Contributing to AI Call Assistant
 
-Thank you for contributing! Follow these rules to keep the Android client, voice core, and optional bridges clean, safe, and verifiable.
+This repository is licensed under a **Proprietary Source-Available & Non-Modification License** (`Copyright (c) 2026 Dev Sharma`). Pull requests or external distributions require prior written permission from the author (**Dev Sharma**). Follow these rules for authorized maintenance:
 
 ## Ground Rules
 

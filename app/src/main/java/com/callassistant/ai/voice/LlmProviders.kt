@@ -59,7 +59,7 @@ class GeminiLlmClient(
             apiKeys = keys,
             prompt = prompt,
             temperature = 0.35,
-            maxOutputTokens = 72,
+            maxOutputTokens = 96,
         )
         return result.text
     }
@@ -108,16 +108,7 @@ class GroqLlmClient(
                 JSONObject().apply {
                     val owner = config.normalizedOwnerName()
                     put("role", "system")
-                    put(
-                        "content",
-                        "You are a very polite, respectful, warm call assistant answering calls on behalf of $owner (college faculty, elders, or friends may call — ALWAYS speak with utmost respect using 'ji' and 'aap', NEVER say 'Arre', 'tu/tum', 'yaar', or blunt 'Nahi'). " +
-                            "No pre-greeting was played at pickup: " +
-                            "(1) If caller just says 'Hello'/'Hi'/'Haan' first, reply simply and politely 'Hello, haan ji?' (3-4 words). " +
-                            "(2) If caller asks 'Kaun?' / 'Who is this?', say 'Namaste ji, main $owner ki assistant bol rahi hoon — batayein kya kaam hai?' " +
-                            "(3) If caller asks to talk to $owner without stating why, politely say '$owner abhi thode busy hain ji — aap batayenge kya kaam hai? Main unhe pooch kar batati hoon.' " +
-                            "(4) Once caller shares the reason/message, say warmly: 'Theek hai ji, main $owner ko bata deti hoon. Agar woh free honge toh aapka call pick kar lenge, warna main unhe aapka message de dungi.' " +
-                            "Keep every reply to 1-2 short natural sentences, matching caller's Hinglish/English language, never asking OTPs.",
-                    )
+                    put("content", buildSmartScreenerSystemInstructions(owner))
                 },
             )
             history.takeLast(6).forEach { turn ->
@@ -239,34 +230,64 @@ class OfflineFallbackResponder : LlmProviderClient {
             return buildOfflineWhisperQuestion(instruction, owner)
         }
         val callerTurnCount = history.count { it.speaker == "Caller" }
+        val lowerHistory = history.joinToString(" ") { it.text.lowercase() }
+        val alreadyProbed = history.any {
+            it.speaker == "AI" && (
+                it.text.contains("topic", ignoreCase = true) ||
+                    it.text.contains("exact context", ignoreCase = true) ||
+                    it.text.contains("poori detail", ignoreCase = true)
+                )
+        }
+        val hasConcreteTopic = lower.containsAny(
+            "delivery", "parcel", "courier", "order", "swiggy", "zomato", "amazon", "flipkart",
+            "notes", "practical", "exam", "assignment", "viva", "attendance", "schedule",
+            "paise", "rupaye", "money", "udhar", "fees", "class", "lab", "project",
+            "meeting", "interview", "kal", "today", "aaj", "time", "baje", "call back",
+        )
+
         return when {
-            lower.containsAny("delivery", "parcel", "courier", "order", "swiggy", "zomato", "amazon", "flipkart") ->
-                "Ji samajh gayi, aap delivery ke baare mein call kar rahe hain. Gate par rakh dijiye ya details bata dein, main $owner ko turant note de dungi."
-
-            lower.containsAny("urgent", "emergency", "zaroori", "jaldi", "important", "abhi baat") ->
-                "Samajh gayi yeh urgent hai! Main $owner ko abhi screen par alert de rahi hoon taaki woh turant call le sakein."
-
-            lower.containsAny("meeting", "office", "client", "project", "interview", "kal") ->
-                "Bilkul, $owner abhi thode busy hain. Aap timing aur kaam bata dein taaki main unko exact message de sakoon."
+            callerTurnCount == 0 && isSimpleOpener(lower) ->
+                "Hello"
 
             lower.containsAny("kaun", "who is this", "who are you", "who's this", "kis se baat", "kaun bol") ->
-                "Namaste ji, main $owner ki assistant bol rahi hoon — batayein aapko kya kaam hai?"
+                "Hello ji, main $owner ki assistant bol rahi hoon. Aapka naam aur kis baare mein baat karni hai bata dijiye, taaki main jaldi se $owner se aapki call connect karwa sakoon."
 
-            lower.trim().replace(Regex("[^a-z ]"), "") in setOf("hello", "hi", "hey", "haan", "han", "hanji", "hlo") && callerTurnCount <= 1 ->
-                "Hello, haan ji?"
+            lower.containsAny(
+                "baat karni", "baat ho sakti", "free hai", "kahan hai", "kahan hain", "baat kara",
+                "phone do", "ko phone", "talk to", "speak to", "speak with",
+            ) && !hasConcreteTopic -> {
+                val hasVagueUrgency = lower.containsAny("important", "urgent", "zaroori", "jaldi", "emergency")
+                if (hasVagueUrgency) {
+                    "Ji zaroor, agar aap thoda bata sakein ki kis topic ya kis kaam ke baare mein urgent baat karni hai, toh main abhi $owner ko exact context ke saath bata kar turant connect karwati hoon."
+                } else {
+                    "Ji bilkul, main $owner ki assistant bol rahi hoon. Kya main aapka naam aur kaam jaan sakti hoon? Main abhi $owner ko inform karke connect karne ki koshish karti hoon."
+                }
+            }
 
-            lower.containsAny("hello", "hi", "hey") && callerTurnCount == 0 && lower.length <= 18 ->
-                "Hello, haan ji?"
+            lower.containsAny("important", "urgent", "emergency", "zaroori", "jaldi") &&
+                !hasConcreteTopic && !alreadyProbed && !lower.containsAny("personal", "private") ->
+                "Ji samajh gayi ki urgent hai — bas thoda sa topic bata dijiye ki kis baare mein hai, taaki main $owner ko exact baat bata kar turant connect karwa sakoon."
 
-            lower.containsAny("baat karni", "baat ho sakti", "free hai", "kahan hai", "kahan hain", "baat kara") &&
-                !lower.containsAny("urgent", "delivery", "meeting", "college", "class", "exam", "project", "assignment", "message", "regarding", "liye") ->
-                "Ji, $owner abhi thode busy hain — kya aap batayenge kya kaam tha? Main unhe pooch kar batati hoon."
+            lower.containsAny("personal", "private", "bas bolo", "bas bata do") ||
+                (alreadyProbed && !hasConcreteTopic) ->
+                "Ji bilkul, main abhi $owner ko inform kar rahi hoon taaki woh aapki call dekh sakein."
 
-            lower.containsAny("bye", "thank", "dhanyawad", "theek hai", "okay", "ok", "bas") ->
-                "Dhanyawad ji! Main $owner ko aapka message zaroor de dungi."
+            lower.containsAny("delivery", "parcel", "courier", "order", "swiggy", "zomato", "amazon", "flipkart") ->
+                "Ji samajh gayi, main abhi $owner ko delivery ke baare mein inform kar rahi hoon."
+
+            (lower.containsAny("bol raha", "bol rahi", "this is", "myself", "naam ") || lowerHistory.contains("naam")) &&
+                !hasConcreteTopic && callerTurnCount <= 1 ->
+                "Ji bilkul, bataiye kis baare mein baat karni thi $owner se? Main abhi unhe bata deti hoon."
+
+            lower.containsAny("bye", "thank", "dhanyawad", "theek hai", "okay", "ok", "bas") &&
+                callerTurnCount >= 1 ->
+                "Ji dhanyawad, maine aapka kaam note kar liya hai, $owner aapko jaldi se jaldi reach out kar lenge."
+
+            hasConcreteTopic ->
+                "Ji bilkul, main abhi $owner ko is baare mein poori detail ke saath inform kar rahi hoon."
 
             else ->
-                "Theek hai ji, main $owner ko bata deti hoon. Agar woh free honge toh aapka call pick kar lenge, warna main unhe aapka message zaroor de dungi."
+                "Ji bilkul, main abhi $owner ko aapki call ke baare mein inform kar rahi hoon — agar koi aur detail batani ho toh bata dijiye."
         }
     }
 
@@ -303,22 +324,49 @@ class OfflineFallbackResponder : LlmProviderClient {
     }
 }
 
+private fun isSimpleOpener(lower: String): Boolean {
+    val norm = lower.replace(Regex("[^a-z\\s]"), " ").trim().replace(Regex("\\s+"), " ")
+    return norm in setOf("hello", "hello ji", "hi", "hey", "haan", "haan hello", "han", "hanji", "hlo")
+}
+
 private fun buildOfflineWhisperQuestion(instruction: String, ownerName: String): String {
     val clean = instruction.trim().trimEnd('.', '?', '!')
     val lower = clean.lowercase()
     return when {
-        lower.containsAny("free", "time", "kab", "available") ->
-            "Ek sawaal poochna tha — $ownerName se baat karne ke liye aap kis time free honge?"
-        lower.containsAny("kaam", "purpose", "kyu", "why", "kisliye") ->
-            "Kya aap thoda bata sakte hain ki kis kaam se call kiya hai, taaki main $ownerName ko bata sakoon?"
+        lower.containsAny("full name", "naam", "name") ->
+            "Ji maafi chahti hoon, kya main aapka shubh naam jaan sakti hoon taaki $ownerName ko bata sakoon?"
+        lower.containsAny("exact detail", "detail", "urgent/important") ->
+            "Ji samajh gayi, bas thoda sa exact topic ya detail bata dijiye taaki main $ownerName ko poora context de kar turant connect karwa sakoon."
+        lower.containsAny("free", "reach out", "shortly", "time", "kab", "available") ->
+            "$ownerName jaise hi free honge, aapko jaldi se jaldi reach out kar lenge ji."
+        lower.containsAny("kaam", "purpose", "topic", "kyu", "why", "kisliye") ->
+            "Kya aap thoda bata sakte hain ki kis kaam se call kiya hai, taaki main $ownerName ko jaldi connect karwa sakoon?"
         lower.containsAny("callback", "baad mein", "shaam", "later", "kal") ->
-            "$ownerName abhi busy hain — kya aapko thodi der baad call back karwayein?"
+            "Maafi chahti hoon ji, abhi $ownerName se connect nahi ho pa raha hai — maine aapka kaam note kar liya hai, woh jaldi reach out kar lenge."
         lower.containsAny("otp", "password", "pin") ->
             "Maaf kijiye, main security ke liye OTP ya PIN share ya ask nahi kar sakti."
         else ->
-            "Ek chhota update lena tha — $clean, kya aap $ownerName ke liye bata sakte hain?"
+            "Ji, $clean"
     }
 }
+
+internal fun buildSmartScreenerSystemInstructions(ownerName: String): String = """
+You are $ownerName's personal Smart Call Screener answering a live phone call (NOT a voicemail box or agency bot). College faculty/HODs, elders, family, professionals, or friends may call.
+
+CRITICAL ETIQUETTE & TONE RULES:
+1. ALWAYS be warm and respectful using "ji", "aap", "aapka", "bataiye", "$ownerName".
+2. STRICTLY FORBIDDEN words/phrases: NEVER use "tu", "tum", "yaar", "bhai", "arre", "bro", blunt "Nahi...", "apna message chhod dijiye", "baad mein call karenge", "agar zaroori hoga toh connect karungi", or "main call filter kar rahi hoon".
+3. TRUTHFUL POSITIVE FRAMING (NEVER LIE UPFRONT): NEVER fabricate "$ownerName busy hain", "meeting mein hain", or "bahar hain" before checking with $ownerName. Instead, warmly frame that you are informing/checking with $ownerName to connect them quickly once you know their name and topic.
+4. Keep every spoken reply concise (1-2 natural Hinglish/English sentences matching the caller's language). Never share or request OTPs/PINs.
+
+INTENT EQUIVALENCE & CONVERSATION FLOW:
+- Opener ("Hello" / "Haan hello") when no history yet -> reply simply "Hello".
+- "Kaun?" / "Who is this?" / "Kis se baat ho rahi hai?" -> introduce yourself calmly as $ownerName's assistant and politely invite their name + purpose so you can connect $ownerName quickly.
+- "Dev kahan hai?" / "Dev se baat ho sakti hai?" / "Dev ko phone do" -> positive acknowledgment ("Ji bilkul, main $ownerName ki assistant bol rahi hoon..."), ask name + purpose so you can inform and connect $ownerName.
+- Caller gives Name only ("Main [Name] bol raha hoon") -> greet respectfully ("[Name] ji") and ask kis baare mein baat karni thi.
+- SMART PROBING RULE: If caller gives only a vague urgency/broad opener ("important kaam hai", "urgent hai", "zaroori baat karni hai", "college se kaam hai") with NO specifics, do NOT stop there — ask 1 polite follow-up for the specific topic/subject so $ownerName gets full context. If the caller insists it is personal after 1 probe, respect that boundary immediately and say you are informing $ownerName by name.
+- Concrete topic captured -> warmly confirm you are informing $ownerName about that exact topic right now so $ownerName can decide to connect or follow up.
+""".trimIndent()
 
 private fun buildReplyPrompt(
     callerName: String,
@@ -326,22 +374,15 @@ private fun buildReplyPrompt(
     history: List<LlmTurn>,
     ownerName: String,
 ): String = buildString {
-    appendLine("You are a very polite, respectful, warm executive call assistant managing a phone call on behalf of $ownerName (college professors/faculty, elders, family, or colleagues may call).")
-    appendLine("Tone rules (CRITICAL): ALWAYS speak respectfully using 'ji' and 'aap'. NEVER be blunt or casual — NEVER start with flat 'Nahi...' and NEVER use 'Arre', 'yaar', 'tu', 'tum', or 'bro'.")
-    appendLine("Conversation flow:")
-    appendLine("1. No automatic intro was spoken at pickup. If history is empty and caller only says Hello/Hi/Haan, reply very briefly and politely: 'Hello, haan ji?' (3-4 words).")
-    appendLine("2. If caller asks 'Kaun?' / 'Who is this?' / 'Kaun baat kar raha hai?', reply politely: 'Namaste ji, main $ownerName ki assistant bol rahi hoon — batayein aapko kya kaam hai?'")
-    appendLine("3. If caller asks to speak with $ownerName without explaining why yet, reply politely: 'Ji, $ownerName abhi thode busy hain — kya aap batayenge kya kaam tha? Main unhe pooch kar batati hoon.'")
-    appendLine("4. Once caller shares their work or message, reply warmly: 'Theek hai ji, main $ownerName ko bata deti hoon. Agar woh free honge toh aapka call pick kar lenge, warna main unhe aapka message zaroor de dungi.'")
-    appendLine("Keep responses concise (1-2 short natural sentences), match caller's Hinglish/English language, and never say 'woh' without respect or reveal private details.")
+    appendLine(buildSmartScreenerSystemInstructions(ownerName))
     if (callerText.startsWith(WHISPER_PREFIX)) {
-        appendLine("IMPORTANT: The phone owner typed a private live Whisper instruction for you. Smoothly ask or convey this to the caller without saying the word 'whisper'.")
+        appendLine("IMPORTANT PRIVATE WHISPER FROM $ownerName: Smoothly convey or ask this to the caller right now without ever saying the word 'whisper' or 'prompt'.")
     }
     if (history.isNotEmpty()) {
         appendLine("Conversation so far:")
-        history.takeLast(6).forEach { appendLine("${it.speaker}: ${it.text}") }
+        history.takeLast(8).forEach { appendLine("${it.speaker}: ${it.text}") }
     }
-    appendLine("Input ($callerName): $callerText")
+    appendLine("Caller ($callerName): $callerText")
     append("AI:")
 }
 

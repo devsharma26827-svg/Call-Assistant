@@ -91,6 +91,8 @@ class VoipBridgeClient(
                             put("groqApiKey", config.groqApiKey.trim())
                             put("deepgramApiKey", config.deepgramApiKey.trim())
                             put("livekitUrl", config.livekitUrl.trim())
+                            put("livekitApiKey", config.livekitApiKey.trim())
+                            put("livekitApiSecret", config.livekitApiSecret.trim())
                             put("kokoroTtsUrl", config.kokoroTtsUrl.trim())
                             put("geminiVoiceName", config.geminiVoiceName.trim())
                         }

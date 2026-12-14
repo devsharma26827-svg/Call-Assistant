@@ -24,7 +24,6 @@ import com.callassistant.ai.CallAssistantApp
 import com.callassistant.ai.IncomingCallActivity
 import com.callassistant.ai.R
 import com.callassistant.ai.data.model.AiAudioMode
-import com.callassistant.ai.overlay.CallOverlayService
 import com.callassistant.ai.overlay.CallOverlayStateHolder
 import com.callassistant.ai.overlay.TranscriptSpeaker
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -85,7 +84,6 @@ class AssistantInCallService : InCallService() {
                     ?.finishSessionAndSaveNote(explicitDurationSeconds = durationSeconds)
                 cancelIncomingCallNotification()
                 CallOverlayStateHolder.endSession()
-                CallOverlayService.stop(this@AssistantInCallService)
                 if (currentCall === call) {
                     resetSessionState()
                     currentCall = null
@@ -116,7 +114,6 @@ class AssistantInCallService : InCallService() {
                     callerTitle = name ?: phone
                 )
                 if (isNewActiveConnection) {
-                    CallOverlayService.start(this@AssistantInCallService)
                     val app = application as? CallAssistantApp
                     val voiceEngine = app?.voiceAssistantEngine
                     voiceEngine?.onCallConnected(
@@ -199,7 +196,6 @@ class AssistantInCallService : InCallService() {
             },
             isPreviewMode = false
         )
-        CallOverlayService.start(this)
 
         val launched = launchCallScreen()
         if (state == Call.STATE_RINGING) {
@@ -233,7 +229,6 @@ class AssistantInCallService : InCallService() {
             ?.finishSessionAndSaveNote(explicitDurationSeconds = durationSeconds)
         cancelIncomingCallNotification()
         CallOverlayStateHolder.endSession()
-        CallOverlayService.stop(this)
         if (currentCall === call) {
             resetSessionState()
             currentCall = null

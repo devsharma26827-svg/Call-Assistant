@@ -210,30 +210,46 @@ class LlmRouterTest {
     }
 
     @Test
-    fun `default config waits for caller first and replies politely across Hello, Kaun, and purpose`() {
+    fun `default config waits for caller first and follows Smart Call Agent Flow rules across scenarios`() {
         val defaultCfg = AssistantConfig()
         assertEquals(false, defaultCfg.speakGreetingOnAutoPickup)
 
         val router = LlmRouter()
         val offlineCfg = defaultCfg.copy(preferredProvider = LlmProviderPreference.OFFLINE, ownerName = "Dev Sir")
 
+        // 1. Initial "Hello" -> natural minimal "Hello" (never claims busy/meeting upfront)
         val helloReply = router.generateReply("Caller", "Hello", emptyList(), offlineCfg)
-        assertEquals("Hello, haan ji?", helloReply.text)
+        assertEquals("Hello", helloReply.text)
         assertTrue(!helloReply.text.contains("busy", ignoreCase = true))
 
+        // 2. "Dev kahan hai?" / "Kaun?" -> Positive Connect Framing + asks Name & Purpose
         val whoReply = router.generateReply(
             callerName = "Caller",
-            callerText = "Kaun baat kar raha hai?",
+            callerText = "Dev kahan hai? Baat karwao",
             history = listOf(LlmTurn("Caller", "Hello"), LlmTurn("AI", helloReply.text)),
             config = offlineCfg,
         )
         assertTrue(whoReply.text.contains("Dev Sir", ignoreCase = true))
         assertTrue(whoReply.text.contains("assistant", ignoreCase = true))
+        assertTrue(!whoReply.text.contains("busy", ignoreCase = true))
+        assertTrue(!whoReply.text.contains("message chhod", ignoreCase = true))
         assertTrue(!whoReply.text.startsWith("Nahi", ignoreCase = true))
 
+        // 3. Vague "important kaam hai" -> Smart Probing (asks specific topic/context, doesn't stop!)
+        val vagueReply = router.generateReply(
+            callerName = "Prof. Sharma",
+            callerText = "Main Prof. Sharma bol raha hoon, ek important kaam hai Dev se",
+            history = listOf(LlmTurn("Caller", "Hello"), LlmTurn("AI", "Hello")),
+            config = offlineCfg,
+        )
+        assertTrue(vagueReply.text.contains("topic", ignoreCase = true) || vagueReply.text.contains("kaam", ignoreCase = true))
+        assertTrue(vagueReply.text.contains("connect", ignoreCase = true))
+        assertTrue(!vagueReply.text.contains("busy", ignoreCase = true))
+
+        // 4. Concrete purpose ("assignment / viva / notes") -> confirms informing Dev Sir
         val purposeReply = router.generateReply(
-            callerName = "Caller",
-            callerText = "College assignment submit ke baare mein baat karni hai",
+            callerName = "Kushagra",
+            callerText = "Kal ke practical exam aur notes ke baare mein baat karni thi",
             history = listOf(
                 LlmTurn("Caller", "Hello"),
                 LlmTurn("AI", helloReply.text),
@@ -242,7 +258,8 @@ class LlmRouterTest {
             ),
             config = offlineCfg,
         )
-        assertTrue(purposeReply.text.contains("free honge", ignoreCase = true))
-        assertTrue(purposeReply.text.contains("message", ignoreCase = true))
+        assertTrue(purposeReply.text.contains("Dev Sir", ignoreCase = true))
+        assertTrue(purposeReply.text.contains("inform", ignoreCase = true))
+        assertTrue(!purposeReply.text.contains("busy", ignoreCase = true))
     }
 }

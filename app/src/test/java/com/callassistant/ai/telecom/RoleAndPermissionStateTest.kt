@@ -21,7 +21,6 @@ class RoleAndPermissionStateTest {
             isDialerRoleAvailable = true,
             hasDialerRole = false,
             permissions = perms,
-            hasOverlayPermission = false,
             isIgnoringBatteryOptimizations = false
         )
 
@@ -32,10 +31,9 @@ class RoleAndPermissionStateTest {
 
         val fullReady = screeningOnly.copy(
             hasDialerRole = true,
-            hasOverlayPermission = true,
             isIgnoringBatteryOptimizations = true
         )
         assertTrue(fullReady.isFullPhase1Complete)
-        assertEquals(5, fullReady.completedStepsCount)
+        assertEquals(4, fullReady.completedStepsCount)
     }
 }

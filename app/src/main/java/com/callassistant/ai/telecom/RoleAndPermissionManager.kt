@@ -26,7 +26,6 @@ data class Phase1ReadinessState(
     val isDialerRoleAvailable: Boolean,
     val hasDialerRole: Boolean,
     val permissions: List<PermissionStatusItem>,
-    val hasOverlayPermission: Boolean,
     val isIgnoringBatteryOptimizations: Boolean
 ) {
     val phase1PermissionsGranted: Boolean
@@ -48,11 +47,10 @@ data class Phase1ReadinessState(
             hasCallScreeningRole,
             hasDialerRole,
             phase1PermissionsGranted,
-            hasOverlayPermission,
             isIgnoringBatteryOptimizations
         ).count { it }
 
-    val totalStepsCount: Int = 5
+    val totalStepsCount: Int = 4
 }
 
 object RoleAndPermissionManager {
@@ -144,7 +142,6 @@ object RoleAndPermissionManager {
                 )
             }
 
-        val overlayGranted = Settings.canDrawOverlays(context)
         val ignoringBattery = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
 
         val state = Phase1ReadinessState(
@@ -153,7 +150,6 @@ object RoleAndPermissionManager {
             isDialerRoleAvailable = dialerAvailable,
             hasDialerRole = dialerHeld,
             permissions = permissionStatuses,
-            hasOverlayPermission = overlayGranted,
             isIgnoringBatteryOptimizations = ignoringBattery
         )
 
@@ -161,7 +157,7 @@ object RoleAndPermissionManager {
             TAG,
             "Readiness evaluated: screeningRole=$screeningHeld (avail=$screeningAvailable), " +
                 "dialerRole=$dialerHeld (avail=$dialerAvailable), " +
-                "phase1Perms=${state.phase1PermissionsGranted}, overlay=$overlayGranted, " +
+                "phase1Perms=${state.phase1PermissionsGranted}, " +
                 "batteryExempt=$ignoringBattery"
         )
 
@@ -179,13 +175,6 @@ object RoleAndPermissionManager {
             return null
         }
         return roleManager.createRequestRoleIntent(roleName)
-    }
-
-    fun createOverlaySettingsIntent(context: Context): Intent {
-        return Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:${context.packageName}")
-        )
     }
 
     fun createBatteryOptimizationIntent(context: Context): Intent {

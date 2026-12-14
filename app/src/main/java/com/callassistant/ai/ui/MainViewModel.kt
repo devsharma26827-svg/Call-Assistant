@@ -10,7 +10,6 @@ import com.callassistant.ai.data.model.CallScreeningEvent
 import com.callassistant.ai.data.model.CallSummaryNote
 import com.callassistant.ai.data.model.PhoneContactEntry
 import com.callassistant.ai.data.repository.PhoneDataRepository
-import com.callassistant.ai.overlay.CallOverlayService
 import com.callassistant.ai.overlay.CallOverlayStateHolder
 import com.callassistant.ai.shizuku.ShizukuBridgeUiState
 import com.callassistant.ai.telecom.Phase1ReadinessState
@@ -406,7 +405,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runVoiceAiSelfTest() {
-        val context = getApplication<Application>()
         CallOverlayStateHolder.startCallSession(
             callerTitle = "Phase 3 AI Demo Caller",
             callerNumber = "+91 98765 00001",
@@ -414,7 +412,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isPreviewMode = true
         )
         CallOverlayStateHolder.handoverToAi()
-        CallOverlayService.start(context)
         app.voiceAssistantEngine.onCallConnected(
             callerName = "Phase 3 AI Demo Caller",
             phoneNumber = "+91 98765 00001",

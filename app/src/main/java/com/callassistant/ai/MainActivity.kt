@@ -17,8 +17,6 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
-import com.callassistant.ai.overlay.CallOverlayService
-import com.callassistant.ai.overlay.CallOverlayStateHolder
 import com.callassistant.ai.shizuku.ShizukuReadyState
 import com.callassistant.ai.telecom.RoleAndPermissionManager
 import com.callassistant.ai.ui.ContactEditorDraft
@@ -186,11 +184,6 @@ class MainActivity : ComponentActivity() {
                     onRequestScreeningRole = { requestRole(RoleManager.ROLE_CALL_SCREENING) },
                     onRequestDialerRole = { requestRole(RoleManager.ROLE_DIALER) },
                     onRequestMissingPermissions = { requestMissingRuntimePermissions() },
-                    onOpenOverlaySettings = {
-                        settingsLauncher.launch(
-                            RoleAndPermissionManager.createOverlaySettingsIntent(this)
-                        )
-                    },
                     onRequestBatteryExemption = {
                         runCatching {
                             settingsLauncher.launch(
@@ -203,15 +196,6 @@ class MainActivity : ComponentActivity() {
                                 Toast.LENGTH_LONG
                             ).show()
                         }
-                    },
-                    onPreviewOverlay = {
-                        CallOverlayStateHolder.startCallSession(
-                            callerTitle = "Test Caller (Phase 2)",
-                            callerNumber = "+91 98765 43210",
-                            callStatusLabel = "Overlay Preview",
-                            isPreviewMode = true
-                        )
-                        CallOverlayService.start(this)
                     },
                     onUpdateConfig = { transform -> viewModel.updateAssistantConfig(transform) },
                     onRunVoiceAiSelfTest = { viewModel.runVoiceAiSelfTest() },

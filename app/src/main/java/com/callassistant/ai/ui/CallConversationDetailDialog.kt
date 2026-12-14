@@ -35,7 +35,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
@@ -47,16 +46,23 @@ import androidx.compose.ui.unit.sp
 import com.callassistant.ai.R
 import com.callassistant.ai.data.model.CallHistoryEntry
 import com.callassistant.ai.data.model.CallSummaryNote
-import com.callassistant.ai.ui.theme.GlassPalette
 import com.callassistant.ai.ui.theme.LiquidGlassActionPill
 import com.callassistant.ai.ui.theme.LiquidGlassCard
 import com.callassistant.ai.ui.theme.LiquidGlassPill
+import com.callassistant.ai.ui.theme.OneDialerAvatar
+import com.callassistant.ai.ui.theme.OneDialerShapes
+import com.callassistant.ai.ui.theme.OneUIGroupCard
+import com.callassistant.ai.ui.theme.OneUIGroupItemData
+import com.callassistant.ai.ui.theme.OneUISubpage
+import com.callassistant.ai.ui.theme.RoundIconButton
 import com.callassistant.ai.ui.theme.bouncyGlowClick
+import com.callassistant.ai.ui.theme.litSolidCallSurface
+import com.callassistant.ai.ui.theme.onePalette
+import kotlinx.coroutines.delay
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.delay
 
 data class CallDetailTarget(
     val displayTitle: String,
@@ -95,6 +101,9 @@ private fun parseTranscriptTurns(lines: List<String>): List<ChatBubbleTurn> =
         }
     }.filter { it.text.isNotEmpty() }
 
+/**
+ * One Dialer Call Details & AI Transcript Replay (`OneUISubpage` + `OneUIGroupCard` style).
+ */
 @Composable
 fun CallConversationDetailScreen(
     target: CallDetailTarget,
@@ -103,6 +112,7 @@ fun CallConversationDetailScreen(
     onOpenProfile: (String, String?) -> Unit,
     onDeleteNote: (String) -> Unit,
 ) {
+    val palette = MaterialTheme.onePalette
     val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
     val note = target.summaryNote
     val turns = remember(note?.transcript) {
@@ -112,184 +122,147 @@ fun CallConversationDetailScreen(
         if (note != null) "${note.dateText} • ${note.timeText}" else dateFmt.format(Date(target.dateMillis))
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f),
-            ) {
+    OneUISubpage(
+        title = target.displayTitle,
+        onBack = onBack,
+        trailingAction = {
+            if (target.phoneNumber.isNotBlank()) {
+                RoundIconButton(
+                    onClick = { onOpenProfile(target.phoneNumber, target.displayTitle) },
+                    contentDescription = "Profile",
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_info),
+                        contentDescription = "Profile",
+                        modifier = Modifier.size(21.dp),
+                        colorFilter = ColorFilter.tint(palette.textPrimary),
+                    )
+                }
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .bouncyGlowClick(
-                            pressScale = 0.89f,
-                            glowColor = GlassPalette.AccentGold,
-                            shape = CircleShape,
-                            onClick = onBack,
-                        )
-                        .background(Color.White.copy(alpha = 0.14f), CircleShape)
-                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                        .size(48.dp)
+                        .bouncyGlowClick(glowColor = palette.green, shape = CircleShape, onClick = { onCall(target.phoneNumber) })
+                        .litSolidCallSurface(palette.green, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_back),
-                        contentDescription = "Back",
-                        modifier = Modifier.size(20.dp),
+                        painter = painterResource(id = R.drawable.ic_call_answer),
+                        contentDescription = "Call",
+                        modifier = Modifier.size(22.dp),
                         colorFilter = ColorFilter.tint(Color.White),
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = target.displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = target.phoneNumber.ifBlank { "Private Number" },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.65f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (target.phoneNumber.isNotBlank()) {
-                    LiquidGlassActionPill(
-                        text = "Profile",
-                        onClick = { onOpenProfile(target.phoneNumber, target.displayTitle) },
-                        accentColor = GlassPalette.AccentGoldSoft,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .bouncyGlowClick(
-                                pressScale = 0.88f,
-                                glowColor = GlassPalette.AccentEmerald,
-                                shape = CircleShape,
-                                onClick = { onCall(target.phoneNumber) },
-                            )
-                            .background(GlassPalette.AccentEmerald.copy(alpha = 0.22f), CircleShape)
-                            .border(1.dp, GlassPalette.AccentEmerald.copy(alpha = 0.5f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_call_answer),
-                            contentDescription = "Call Back",
-                            modifier = Modifier.size(18.dp),
-                            colorFilter = ColorFilter.tint(GlassPalette.AccentEmerald),
-                        )
-                    }
-                }
-            }
-        }
-
+        },
+    ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = padding,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // Caller Summary Card
             item {
-                LiquidGlassCard(tintAlpha = 0.13f, contentPadding = PaddingValues(15.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LiquidGlassCard {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            LiquidGlassPill(
-                                text = target.callTypeLabel,
-                                accentColor = GlassPalette.AccentGold,
+                            OneDialerAvatar(
+                                name = target.displayTitle,
+                                isPrivate = target.phoneNumber.isBlank(),
+                                size = 48.dp,
                             )
-                            LiquidGlassPill(
-                                text = "${target.durationSeconds}s",
-                                accentColor = GlassPalette.AccentEmerald,
-                            )
-                            if (note != null) {
-                                LiquidGlassPill(
-                                    text = if (note.wasAutoPickedUp) "AI Handled" else "AI Takeover",
-                                    accentColor = GlassPalette.AccentAmber,
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = target.phoneNumber.ifBlank { "Private Number" },
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = dateLabel,
+                                    fontSize = 13.5.sp,
+                                    color = palette.textSecondary,
                                 )
                             }
                         }
-                        Text(
-                            text = dateLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.72f),
-                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LiquidGlassPill(text = target.callTypeLabel, accentColor = palette.textSecondary)
+                            LiquidGlassPill(text = "${target.durationSeconds}s", accentColor = palette.green)
+                            if (note != null) {
+                                LiquidGlassPill(
+                                    text = if (note.wasAutoPickedUp) "AI Handled" else "AI Takeover",
+                                    accentColor = palette.green,
+                                )
+                            }
+                        }
+
                         if (note != null) {
                             Text(
                                 text = note.conciseSummary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.94f),
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                color = palette.textPrimary,
                             )
-                            if (note.highlights.isNotEmpty()) {
-                                note.highlights.take(4).forEach { h ->
-                                    Text(
-                                        text = "• $h",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = GlassPalette.AccentGoldSoft,
-                                    )
-                                }
+                            note.highlights.take(4).forEach { h ->
+                                Text(
+                                    text = "• $h",
+                                    fontSize = 13.5.sp,
+                                    color = palette.textSecondary,
+                                )
                             }
-                            if (note.actionReminders.isNotEmpty()) {
-                                note.actionReminders.take(3).forEach { r ->
-                                    Text(
-                                        text = "Reminder: $r",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = GlassPalette.AccentEmerald,
-                                    )
-                                }
+                            note.actionReminders.take(3).forEach { r ->
+                                Text(
+                                    text = "Reminder: $r",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.green,
+                                )
                             }
                         } else {
                             Text(
-                                text = "Normal call log — AI Assistant ne is call par conversation handle nahi ki.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.68f),
+                                text = "Normal call log — AI Assistant did not handle this call.",
+                                fontSize = 13.5.sp,
+                                color = palette.textSecondary,
                             )
                         }
                     }
                 }
             }
 
+            // Conversation Transcript Group
             item {
                 Text(
-                    text = "Call Conversation (${turns.size} messages)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    text = "Call conversation (${turns.size})",
+                    fontSize = 15.sp,
+                    color = palette.textSecondary,
+                    modifier = Modifier.padding(start = 18.dp),
                 )
             }
 
             if (turns.isEmpty()) {
                 item {
-                    LiquidGlassCard(tintAlpha = 0.08f, contentPadding = PaddingValues(14.dp)) {
-                        Text(
-                            text = if (note != null) {
-                                "Is AI call par koi spoken messages capture nahi hue."
-                            } else {
-                                "Jab AI call handle karega, caller aur aapki assistant ki poori chat yahan message bubbles ki tarah dikhegi."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.68f),
-                        )
-                    }
+                    OneUIGroupCard(
+                        items = listOf(
+                            OneUIGroupItemData(
+                                title = if (note != null) "No spoken messages captured" else "No AI transcript",
+                                subtitle = if (note != null) {
+                                    "This AI call completed without recorded speech turns."
+                                } else {
+                                    "When AI handles a call, the caller and assistant bubbles appear here."
+                                },
+                            )
+                        ),
+                    )
                 }
             } else {
                 item {
-                    LiquidGlassCard(tintAlpha = 0.09f, contentPadding = PaddingValues(14.dp)) {
+                    LiquidGlassCard(contentPadding = PaddingValues(16.dp)) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -305,12 +278,13 @@ fun CallConversationDetailScreen(
                 }
             }
 
+            // Two-Way Audio Recording Player
             item {
                 Text(
-                    text = "Call Voice Recording",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    text = "Call recording",
+                    fontSize = 15.sp,
+                    color = palette.textSecondary,
+                    modifier = Modifier.padding(start = 18.dp),
                 )
             }
 
@@ -328,12 +302,12 @@ fun CallConversationDetailScreen(
                         horizontalArrangement = Arrangement.End,
                     ) {
                         LiquidGlassActionPill(
-                            text = "Delete AI Log & Recording",
+                            text = "Delete AI log & recording",
                             onClick = {
                                 onDeleteNote(note.id)
                                 onBack()
                             },
-                            accentColor = GlassPalette.AccentCoral,
+                            accentColor = palette.error,
                         )
                     }
                 }
@@ -347,6 +321,7 @@ private fun ChatTranscriptBubble(
     turn: ChatBubbleTurn,
     callerLabel: String,
 ) {
+    val palette = MaterialTheme.onePalette
     when (turn.role) {
         BubbleRole.CALLER -> {
             Column(
@@ -355,28 +330,23 @@ private fun ChatTranscriptBubble(
             ) {
                 Text(
                     text = callerLabel,
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.6f),
+                    color = palette.textSecondary,
                     modifier = Modifier.padding(start = 6.dp, bottom = 3.dp),
                 )
                 Box(
                     modifier = Modifier
                         .widthIn(max = 280.dp)
                         .background(
-                            color = Color.White.copy(alpha = 0.13f),
+                            color = palette.pill,
                             shape = RoundedCornerShape(topStart = 6.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 18.dp),
-                        )
-                        .border(
-                            0.8.dp,
-                            Color.White.copy(alpha = 0.24f),
-                            RoundedCornerShape(topStart = 6.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 18.dp),
                         )
                         .padding(horizontal = 13.dp, vertical = 9.dp),
                 ) {
                     Text(
                         text = turn.text,
-                        color = Color.White,
+                        color = palette.textPrimary,
                         fontSize = 14.sp,
                         lineHeight = 19.sp,
                     )
@@ -391,33 +361,28 @@ private fun ChatTranscriptBubble(
             ) {
                 Text(
                     text = "AI Assistant",
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = GlassPalette.AccentGoldSoft,
+                    color = palette.green,
                     modifier = Modifier.padding(end = 6.dp, bottom = 3.dp),
                 )
                 Box(
                     modifier = Modifier
                         .widthIn(max = 280.dp)
                         .background(
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    GlassPalette.AccentAmber.copy(alpha = 0.30f),
-                                    GlassPalette.AccentGold.copy(alpha = 0.20f),
-                                ),
-                            ),
+                            color = palette.green.copy(alpha = 0.22f),
                             shape = RoundedCornerShape(topStart = 18.dp, topEnd = 6.dp, bottomEnd = 18.dp, bottomStart = 18.dp),
                         )
                         .border(
-                            0.9.dp,
-                            GlassPalette.AccentGold.copy(alpha = 0.50f),
+                            0.8.dp,
+                            palette.green.copy(alpha = 0.45f),
                             RoundedCornerShape(topStart = 18.dp, topEnd = 6.dp, bottomEnd = 18.dp, bottomStart = 18.dp),
                         )
                         .padding(horizontal = 13.dp, vertical = 9.dp),
                 ) {
                     Text(
                         text = turn.text,
-                        color = Color.White,
+                        color = palette.textPrimary,
                         fontSize = 14.sp,
                         lineHeight = 19.sp,
                     )
@@ -432,13 +397,12 @@ private fun ChatTranscriptBubble(
             ) {
                 Box(
                     modifier = Modifier
-                        .background(GlassPalette.AccentAmber.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
-                        .border(0.7.dp, GlassPalette.AccentAmber.copy(alpha = 0.38f), RoundedCornerShape(999.dp))
+                        .background(palette.pill, OneDialerShapes.Round)
                         .padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
                     Text(
                         text = "Whisper: ${turn.text}",
-                        color = GlassPalette.AccentGoldSoft,
+                        color = palette.textSecondary,
                         fontSize = 12.sp,
                         fontStyle = FontStyle.Italic,
                     )
@@ -453,26 +417,20 @@ private fun CallRecordingPlayerCard(
     recordingFilePath: String,
     audioTransportUsed: String,
 ) {
+    val palette = MaterialTheme.onePalette
     val file = remember(recordingFilePath) {
         recordingFilePath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() && it.length() > 44L }
     }
 
     if (file == null) {
-        LiquidGlassCard(tintAlpha = 0.09f, contentPadding = PaddingValues(14.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "No Audio File Saved",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+        OneUIGroupCard(
+            items = listOf(
+                OneUIGroupItemData(
+                    title = "No audio file saved",
+                    subtitle = "Two-way recordings from AI-handled calls will appear here automatically.",
                 )
-                Text(
-                    text = "Har naye AI-handled call ki two-way voice recording (Caller + AI Assistant) automatically yahan save hogi.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.68f),
-                )
-            }
-        }
+            ),
+        )
         return
     }
 
@@ -522,7 +480,7 @@ private fun CallRecordingPlayerCard(
         }
     }
 
-    LiquidGlassCard(tintAlpha = 0.14f, contentPadding = PaddingValues(15.dp)) {
+    LiquidGlassCard {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -534,15 +492,15 @@ private fun CallRecordingPlayerCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Two-Way Call Recording (AI + Caller)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        text = "Two-way call recording",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textPrimary,
                     )
                     Text(
-                        text = audioTransportUsed.ifBlank { "Clear Speech Boost Enabled" },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = GlassPalette.AccentGoldSoft,
+                        text = audioTransportUsed.ifBlank { "AI + Caller audio" },
+                        fontSize = 13.sp,
+                        color = palette.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -561,15 +519,15 @@ private fun CallRecordingPlayerCard(
                             }
                         }
                     },
-                    accentColor = if (isPlaying) GlassPalette.AccentEmerald else GlassPalette.AccentGold,
+                    accentColor = palette.green,
                 )
             }
 
             if (loadError != null) {
                 Text(
                     text = "Audio load error: $loadError",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = GlassPalette.AccentCoral,
+                    fontSize = 12.5.sp,
+                    color = palette.error,
                 )
             } else {
                 val safeMax = durationMs.coerceAtLeast(1).toFloat()
@@ -582,9 +540,9 @@ private fun CallRecordingPlayerCard(
                     },
                     valueRange = 0f..safeMax,
                     colors = SliderDefaults.colors(
-                        thumbColor = GlassPalette.AccentGold,
-                        activeTrackColor = GlassPalette.AccentGold,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.20f),
+                        thumbColor = palette.green,
+                        activeTrackColor = palette.green,
+                        inactiveTrackColor = palette.controls,
                     ),
                 )
                 Row(
@@ -593,13 +551,13 @@ private fun CallRecordingPlayerCard(
                 ) {
                     Text(
                         text = formatMs(currentMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 12.sp,
+                        color = palette.textSecondary,
                     )
                     Text(
                         text = formatMs(durationMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 12.sp,
+                        color = palette.textSecondary,
                     )
                 }
             }

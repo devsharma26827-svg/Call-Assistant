@@ -4,15 +4,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -20,9 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -53,7 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -63,7 +56,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -75,192 +67,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.callassistant.ai.R
 import com.callassistant.ai.ui.theme.GlassPalette
+import com.callassistant.ai.ui.theme.OneDialerShapes
 import com.callassistant.ai.ui.theme.bouncyGlowClick
-
-@Composable
-fun FloatingCallOverlayContent(
-    state: CallOverlayState,
-    onDrag: (dx: Float, dy: Float) -> Unit,
-    onToggleExpand: () -> Unit,
-    onToggleHandover: () -> Unit,
-    onSendWhisper: (String) -> Unit = {},
-    onWhisperFocusChanged: (Boolean) -> Unit = {},
-    onDismiss: () -> Unit
-) {
-    val overlayBg = remember {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xF01C1C1E),
-                Color(0xF6121214)
-            )
-        )
-    }
-    val overlayBorder = remember {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0x4AFFFFFF),
-                Color(0x16FFFFFF),
-                Color(0x2EFFFFFF)
-            )
-        )
-    }
-
-    AnimatedContent(
-        targetState = state.isExpanded,
-        transitionSpec = {
-            (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                scaleIn(initialScale = 0.94f, animationSpec = tween(220, easing = FastOutSlowInEasing)))
-                .togetherWith(
-                    fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                        scaleOut(targetScale = 0.94f, animationSpec = tween(150))
-                )
-        },
-        label = "overlay_expand_collapse"
-    ) { expanded ->
-        if (!expanded) {
-            val pillShape = RoundedCornerShape(999.dp)
-            val isAi = state.handoverMode == HandoverMode.AI_HANDLING
-            Row(
-                modifier = Modifier
-                    .bouncyGlowClick(
-                        pressScale = 0.94f,
-                        glowColor = if (isAi) GlassPalette.AccentGold else GlassPalette.AccentEmerald,
-                        shape = pillShape,
-                        onClick = onToggleExpand
-                    )
-                    .background(overlayBg, pillShape)
-                    .border(1.dp, overlayBorder, pillShape)
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            onDrag(dragAmount.x, dragAmount.y)
-                        }
-                    }
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (isAi) GlassPalette.PhoneGreen else GlassPalette.SectionMist)
-                )
-                Text(
-                    text = state.callerTitle,
-                    color = GlassPalette.TextWhite,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 140.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(pillShape)
-                        .background(
-                            if (isAi) GlassPalette.CallGreen.copy(alpha = 0.24f)
-                            else GlassPalette.CharcoalPillActive
-                        )
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = state.autoPickupCountdownSec?.let { "${it}s" }
-                            ?: if (isAi) "AI Live" else "You",
-                        color = if (isAi) Color(0xFF86EFAC) else GlassPalette.TextWhite,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                VectorChevronIcon(expand = true)
-            }
-        } else {
-            val cardShape = RoundedCornerShape(28.dp)
-            val isAi = state.handoverMode == HandoverMode.AI_HANDLING
-            Column(
-                modifier = Modifier
-                    .width(332.dp)
-                    .clip(cardShape)
-                    .background(overlayBg, cardShape)
-                    .border(1.dp, overlayBorder, cardShape)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Sleek Dynamic-Island Header (Drag Handle)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                onDrag(dragAmount.x, dragAmount.y)
-                            }
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(if (isAi) GlassPalette.AccentGold else GlassPalette.AccentEmerald)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = state.callerTitle,
-                                color = Color.White,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val subtitle = state.autoPickupCountdownSec?.let { sec ->
-                                "${state.callStatusLabel} • Auto AI in ${sec}s"
-                            } ?: if (isAi) {
-                                "${state.callStatusLabel} • AI Quiet"
-                            } else {
-                                "${state.callStatusLabel} • Mic Live"
-                            }
-                            Text(
-                                text = subtitle,
-                                color = if (isAi) GlassPalette.AccentGoldSoft else GlassPalette.AccentEmerald,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OverlayCircleControl(onClick = onToggleExpand) {
-                            VectorChevronIcon(expand = false)
-                        }
-                        if (state.isPreviewMode) {
-                            OverlayCircleControl(onClick = onDismiss) {
-                                VectorCloseIcon()
-                            }
-                        }
-                    }
-                }
-
-                // Shared Live Transcript, Whisper Composer, and Handover Toggle
-                LiveAiTranscriptAndControlsPanel(
-                    state = state,
-                    transcriptBoxHeightDp = 142,
-                    onToggleHandover = onToggleHandover,
-                    onSendWhisper = onSendWhisper,
-                    onWhisperFocusChanged = onWhisperFocusChanged
-                )
-            }
-        }
-    }
-}
+import com.callassistant.ai.ui.theme.callFrostSurface
+import com.callassistant.ai.ui.theme.litSolidCallSurface
 
 @Composable
 fun LiveAiTranscriptAndControlsPanel(
@@ -268,6 +78,8 @@ fun LiveAiTranscriptAndControlsPanel(
     transcriptBoxHeightDp: Int = 156,
     onToggleHandover: () -> Unit,
     onSendWhisper: (String) -> Unit,
+    onMarkRelevant: () -> Unit = {},
+    onMarkIrrelevant: () -> Unit = {},
     onWhisperFocusChanged: (Boolean) -> Unit = {},
 ) {
     val isAi = state.handoverMode == HandoverMode.AI_HANDLING
@@ -286,9 +98,9 @@ fun LiveAiTranscriptAndControlsPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(transcriptBoxHeightDp.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0x99000000))
-                .border(0.75.dp, Color(0x20FFFFFF), RoundedCornerShape(18.dp))
+                .clip(OneDialerShapes.Inner)
+                .background(Color(0x99000000), OneDialerShapes.Inner)
+                .border(0.75.dp, Color(0x20FFFFFF), OneDialerShapes.Inner)
                 .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
             LazyColumn(
@@ -305,6 +117,8 @@ fun LiveAiTranscriptAndControlsPanel(
 
         RefinedWhisperComposer(
             onSendWhisper = onSendWhisper,
+            onMarkRelevant = onMarkRelevant,
+            onMarkIrrelevant = onMarkIrrelevant,
             onFocusChanged = onWhisperFocusChanged
         )
 
@@ -318,14 +132,21 @@ fun LiveAiTranscriptAndControlsPanel(
 @Composable
 private fun RefinedWhisperComposer(
     onSendWhisper: (String) -> Unit,
+    onMarkRelevant: () -> Unit,
+    onMarkIrrelevant: () -> Unit,
     onFocusChanged: (Boolean) -> Unit
 ) {
     var whisperText by remember { mutableStateOf("") }
     var isInputFocused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
-    val quickPrompts = remember {
-        listOf("Kab free hain?", "Kaam puchho", "Baad me call")
+    val probeChips = remember {
+        listOf(
+            "Naam puchho" to "Politely ask the caller's full name first.",
+            "Kaam puchho" to "Politely ask the specific purpose/topic of the call.",
+            "Detail puchho" to "Probe politely for the exact detail behind the urgent/important request.",
+            "Kab free hain?" to "Let them know Dev Sir will reach out shortly when free.",
+        )
     }
 
     fun submitWhisper(text: String) {
@@ -338,36 +159,119 @@ private fun RefinedWhisperComposer(
         onFocusChanged(false)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        AnimatedVisibility(
-            visible = isInputFocused,
-            enter = expandVertically(tween(180)) + fadeIn(tween(160)),
-            exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        // Primary Call Screening Decision Chips: Relevant (Connect + Handover) vs Irrelevant (Polite Wrap-Up)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .bouncyGlowClick(
+                        pressScale = 0.94f,
+                        maxPull = 6.dp,
+                        glowColor = GlassPalette.PhoneGreen,
+                        shape = RoundedCornerShape(999.dp),
+                        onClick = {
+                            isInputFocused = false
+                            focusManager.clearFocus()
+                            onFocusChanged(false)
+                            onMarkRelevant()
+                        },
+                    )
+                    .background(GlassPalette.CallGreen.copy(alpha = 0.24f), RoundedCornerShape(999.dp))
+                    .border(0.9.dp, GlassPalette.PhoneGreen.copy(alpha = 0.58f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                quickPrompts.forEach { preset ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(GlassPalette.CharcoalPill)
-                            .border(0.75.dp, Color(0x28FFFFFF), RoundedCornerShape(999.dp))
-                            .clickable { submitWhisper(preset) }
-                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = preset,
-                            color = GlassPalette.TextWhite,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(GlassPalette.PhoneGreen),
+                    )
+                    Text(
+                        text = "Relevant",
+                        color = Color(0xFFA7F3D0),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .bouncyGlowClick(
+                        pressScale = 0.94f,
+                        maxPull = 6.dp,
+                        glowColor = GlassPalette.AlertCoral,
+                        shape = RoundedCornerShape(999.dp),
+                        onClick = {
+                            isInputFocused = false
+                            focusManager.clearFocus()
+                            onFocusChanged(false)
+                            onMarkIrrelevant()
+                        },
+                    )
+                    .background(GlassPalette.DeclineRed.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                    .border(0.9.dp, GlassPalette.AlertCoral.copy(alpha = 0.42f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(GlassPalette.AlertCoral),
+                    )
+                    Text(
+                        text = "Irrelevant",
+                        color = Color(0xFFFCA5A5),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // Quick Whisper / Context Discovery Chips
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(probeChips, key = { it.first }) { (label, promptHint) ->
+                Box(
+                    modifier = Modifier
+                        .bouncyGlowClick(
+                            pressScale = 0.94f,
+                            maxPull = 5.dp,
+                            shape = RoundedCornerShape(999.dp),
+                            onClick = { submitWhisper(promptHint) },
                         )
-                    }
+                        .background(GlassPalette.CharcoalPill, RoundedCornerShape(999.dp))
+                        .border(0.75.dp, Color(0x28FFFFFF), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        color = GlassPalette.TextWhite,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -463,7 +367,7 @@ private fun RefinedHandoverPill(
             Brush.horizontalGradient(listOf(GlassPalette.CharcoalPillActive, GlassPalette.CharcoalPill))
         }
     }
-    val pillShape = RoundedCornerShape(999.dp)
+    val pillShape = OneDialerShapes.Round
 
     Row(
         modifier = Modifier
@@ -476,8 +380,13 @@ private fun RefinedHandoverPill(
                 shape = pillShape,
                 onClick = onToggle
             )
-            .background(bgBrush, pillShape)
-            .border(0.9.dp, Color(0x40FFFFFF), pillShape)
+            .then(
+                if (isAiActive) {
+                    Modifier.litSolidCallSurface(GlassPalette.CallGreen, pillShape)
+                } else {
+                    Modifier.callFrostSurface(pillShape, forCallScreen = true)
+                }
+            )
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -619,72 +528,6 @@ private fun RefinedTranscriptBubble(msg: TranscriptMessage) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun OverlayCircleControl(
-    onClick: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .bouncyGlowClick(
-                pressScale = 0.88f,
-                glowColor = GlassPalette.AccentGold,
-                shape = CircleShape,
-                onClick = onClick
-            )
-            .background(Color.White.copy(alpha = 0.10f), CircleShape)
-            .border(0.75.dp, Color.White.copy(alpha = 0.22f), CircleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        content()
-    }
-}
-
-@Composable
-private fun VectorChevronIcon(expand: Boolean) {
-    Canvas(modifier = Modifier.size(12.dp)) {
-        val w = size.width
-        val h = size.height
-        val yPeak = if (expand) h * 0.68f else h * 0.32f
-        val yEdge = if (expand) h * 0.32f else h * 0.68f
-        drawLine(
-            color = Color.White,
-            start = Offset(w * 0.18f, yEdge),
-            end = Offset(w * 0.5f, yPeak),
-            strokeWidth = 2.4f,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = Color.White,
-            start = Offset(w * 0.5f, yPeak),
-            end = Offset(w * 0.82f, yEdge),
-            strokeWidth = 2.4f,
-            cap = StrokeCap.Round
-        )
-    }
-}
-
-@Composable
-private fun VectorCloseIcon() {
-    Canvas(modifier = Modifier.size(10.dp)) {
-        drawLine(
-            color = Color.White,
-            start = Offset(1.5f, 1.5f),
-            end = Offset(size.width - 1.5f, size.height - 1.5f),
-            strokeWidth = 2.4f,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = Color.White,
-            start = Offset(size.width - 1.5f, 1.5f),
-            end = Offset(1.5f, size.height - 1.5f),
-            strokeWidth = 2.4f,
-            cap = StrokeCap.Round
-        )
     }
 }
 

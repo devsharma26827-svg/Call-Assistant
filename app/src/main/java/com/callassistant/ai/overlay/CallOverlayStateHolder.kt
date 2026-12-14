@@ -117,7 +117,7 @@ object CallOverlayStateHolder {
     fun handoverToAi() {
         val current = _state.value
         val aiMsg = if (current.isPreviewMode) {
-            "Namaste! Main aapki AI assistant bol rahi hoon, aap kis kaam se call kar rahe hain?"
+            "Hello ji, main Dev Sir ki assistant bol rahi hoon — batayein kis baare mein baat karni thi?"
         } else {
             "Handed over to AI Assistant — live transcript channel armed."
         }
@@ -129,6 +129,13 @@ object CallOverlayStateHolder {
             )).takeLast(50),
             lastActionMessage = "Handover to AI clicked"
         )
+    }
+
+    fun ensureAiHandling() {
+        val current = _state.value
+        if (current.handoverMode != HandoverMode.AI_HANDLING) {
+            _state.value = current.copy(handoverMode = HandoverMode.AI_HANDLING)
+        }
     }
 
     fun appendTranscript(speaker: TranscriptSpeaker, text: String) {

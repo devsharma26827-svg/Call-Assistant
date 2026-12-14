@@ -86,6 +86,7 @@ class VoiceAssistantEngine(
     private var useLegacyRecognizerForSession: Boolean = false
     private var previousMusicVolume: Int? = null
     private var ttsSafetyRunnable: Runnable? = null
+    @Volatile private var pendingSpeechDoneCallback: (() -> Unit)? = null
     private var useShizukuForSession: Boolean = false
     @Volatile private var cachedGreetingText: String? = null
     @Volatile private var cachedGreetingVoice: String? = null
@@ -384,7 +385,16 @@ class VoiceAssistantEngine(
         CallOverlayStateHolder.appendTranscript(TranscriptSpeaker.AI, clean)
     }
 
+    private fun fireAndClearSpeechDone() {
+        val cb = pendingSpeechDoneCallback
+        pendingSpeechDoneCallback = null
+        if (cb != null) {
+            mainHandler.post { cb() }
+        }
+    }
+
     fun pauseForHumanTakeover() {
+        pendingSpeechDoneCallback = null
         isAiHandling = false
         isAiSpeaking = false
         replyJob?.cancel()
@@ -400,6 +410,70 @@ class VoiceAssistantEngine(
             restoreMusicVolume()
         }
         Log.i(TAG, "[VOICE_PAUSED] Human took control of call")
+    }
+
+    fun triggerRelevantConnect(onReadyForHumanTakeover: () -> Unit = {}) {
+        if (!isSessionOpen) {
+            onCallConnected(
+                callerName = CallOverlayStateHolder.state.value.callerTitle,
+                phoneNumber = CallOverlayStateHolder.state.value.callerNumber,
+                wasAutoPickedUp = false,
+            )
+        }
+        val owner = configRepository.current().normalizedOwnerName()
+        val connectPhrase = "Ok ji, main $owner se aapki call connect karne ki koshish kar rahi hoon."
+        replyJob?.cancel()
+        CallOverlayStateHolder.appendTranscript(
+            TranscriptSpeaker.SYSTEM,
+            "Marked Relevant -> Connecting to $owner...",
+        )
+        CallOverlayStateHolder.ensureAiHandling()
+        isAiHandling = true
+        Log.i(TAG, "[DECISION_RELEVANT] speaking connect prompt and queuing handover")
+
+        if (bridgeClient.isConnected()) {
+            appendAiTranscriptOnly(connectPhrase)
+            bridgeClient.sendWhisper(connectPhrase)
+            pauseForHumanTakeover()
+            CallOverlayStateHolder.takeFromAi()
+            mainHandler.post { onReadyForHumanTakeover() }
+            return
+        }
+
+        speakAiLine(connectPhrase, recordTurn = true) {
+            pauseForHumanTakeover()
+            CallOverlayStateHolder.takeFromAi()
+            onReadyForHumanTakeover()
+        }
+    }
+
+    fun triggerIrrelevantDecline() {
+        if (!isSessionOpen) {
+            onCallConnected(
+                callerName = CallOverlayStateHolder.state.value.callerTitle,
+                phoneNumber = CallOverlayStateHolder.state.value.callerNumber,
+                wasAutoPickedUp = false,
+            )
+        }
+        val owner = configRepository.current().normalizedOwnerName()
+        val declinePhrase =
+            "Maafi chahti hoon, abhi $owner se connect nahi ho pa raha hai — maine aapka kaam note kar liya hai, $owner aapko jaldi se jaldi reach out kar lenge."
+        replyJob?.cancel()
+        CallOverlayStateHolder.appendTranscript(
+            TranscriptSpeaker.SYSTEM,
+            "Marked Irrelevant -> Polite follow-up active",
+        )
+        CallOverlayStateHolder.ensureAiHandling()
+        isAiHandling = true
+        Log.i(TAG, "[DECISION_IRRELEVANT] speaking polite wrap-up")
+
+        if (bridgeClient.isConnected()) {
+            appendAiTranscriptOnly(declinePhrase)
+            bridgeClient.sendWhisper(declinePhrase)
+            return
+        }
+
+        speakAiLine(declinePhrase, recordTurn = true)
     }
 
     fun injectWhisperInstruction(instruction: String) {
@@ -597,10 +671,18 @@ class VoiceAssistantEngine(
         }
     }
 
-    private fun speakAiLine(text: String, recordTurn: Boolean = true) {
+    private fun speakAiLine(
+        text: String,
+        recordTurn: Boolean = true,
+        onSpeechFinished: (() -> Unit)? = null,
+    ) {
         val clean = text.trim()
-        if (clean.isEmpty()) return
+        if (clean.isEmpty()) {
+            onSpeechFinished?.let { mainHandler.post { it() } }
+            return
+        }
 
+        pendingSpeechDoneCallback = onSpeechFinished
         if (recordTurn) {
             appendAiTranscriptOnly(clean)
         }
@@ -613,6 +695,7 @@ class VoiceAssistantEngine(
         if (isSilentLocalMode(configRepository.current())) {
             stopListeningSafely()
             isAiSpeaking = false
+            fireAndClearSpeechDone()
             return
         }
 
@@ -628,7 +711,9 @@ class VoiceAssistantEngine(
                 if (played) {
                     isAiSpeaking = false
                     CallDiagLogger.log(TAG, "[AI_SPEAK_DONE] local_neural")
-                    if (isAiHandling && isSessionOpen) {
+                    val hadCompletionCallback = pendingSpeechDoneCallback != null
+                    fireAndClearSpeechDone()
+                    if (!hadCompletionCallback && isAiHandling && isSessionOpen) {
                         mainHandler.postDelayed({ startListeningSafely() }, 250L)
                     }
                     return@launch
@@ -638,6 +723,7 @@ class VoiceAssistantEngine(
                 mainHandler.post { speakWithAndroidTts(clean) }
             } else {
                 isAiSpeaking = false
+                fireAndClearSpeechDone()
             }
         }
     }
@@ -728,7 +814,11 @@ class VoiceAssistantEngine(
             if (isAiSpeaking && isAiHandling && isSessionOpen) {
                 Log.w(TAG, "[TTS_WATCHDOG] $utteranceId did not signal done within ${maxWaitMs}ms -> unlocking STT")
                 isAiSpeaking = false
-                startListeningSafely()
+                val hadCb = pendingSpeechDoneCallback != null
+                fireAndClearSpeechDone()
+                if (!hadCb) {
+                    startListeningSafely()
+                }
             }
         }
         ttsSafetyRunnable = guard
@@ -777,7 +867,9 @@ class VoiceAssistantEngine(
                             cancelTtsWatchdog()
                             isAiSpeaking = false
                             Log.i(TAG, "[AI_SPEAK_DONE] android_tts ($utteranceId)")
-                            if (isAiHandling && isSessionOpen) {
+                            val hadCb = pendingSpeechDoneCallback != null
+                            fireAndClearSpeechDone()
+                            if (!hadCb && isAiHandling && isSessionOpen) {
                                 mainHandler.postDelayed({ startListeningSafely() }, 380L)
                             }
                         }
@@ -792,7 +884,9 @@ class VoiceAssistantEngine(
                             cancelTtsWatchdog()
                             isAiSpeaking = false
                             Log.w(TAG, "[AI_SPEAK_ERR] code=$errorCode ($utteranceId)")
-                            if (isAiHandling && isSessionOpen) {
+                            val hadCb = pendingSpeechDoneCallback != null
+                            fireAndClearSpeechDone()
+                            if (!hadCb && isAiHandling && isSessionOpen) {
                                 mainHandler.postDelayed({ startListeningSafely() }, 350L)
                             }
                         }
@@ -807,7 +901,9 @@ class VoiceAssistantEngine(
                             }
                             cancelTtsWatchdog()
                             isAiSpeaking = false
-                            if (isAiHandling && isSessionOpen) {
+                            val hadCb = pendingSpeechDoneCallback != null
+                            fireAndClearSpeechDone()
+                            if (!hadCb && isAiHandling && isSessionOpen) {
                                 mainHandler.postDelayed({ startListeningSafely() }, 350L)
                             }
                         }
@@ -845,7 +941,9 @@ class VoiceAssistantEngine(
                     onTxPcmSlice = { slice -> callAudioRecorder.writeAiPcm48kStereo(slice) },
                 ) {
                     isAiSpeaking = false
-                    if (isAiHandling && isSessionOpen) {
+                    val hadCb = pendingSpeechDoneCallback != null
+                    fireAndClearSpeechDone()
+                    if (!hadCb && isAiHandling && isSessionOpen) {
                         mainHandler.postDelayed({ startListeningSafely() }, 40L)
                     }
                 }
@@ -865,7 +963,9 @@ class VoiceAssistantEngine(
                 ) { playedOk ->
                     if (playedOk) {
                         isAiSpeaking = false
-                        if (isAiHandling && isSessionOpen) {
+                        val hadCb = pendingSpeechDoneCallback != null
+                        fireAndClearSpeechDone()
+                        if (!hadCb && isAiHandling && isSessionOpen) {
                             mainHandler.postDelayed({ startListeningSafely() }, 40L)
                         }
                     } else if (isAiHandling && isSessionOpen) {
@@ -873,7 +973,9 @@ class VoiceAssistantEngine(
                             val fallbackPcm = synthesizeFallbackNaturalPcm48k(clean, currentConfig)
                             if (fallbackPcm == null || fallbackPcm.isEmpty() || !isAiHandling || !isSessionOpen) {
                                 isAiSpeaking = false
-                                if (isAiHandling && isSessionOpen) {
+                                val hadCb = pendingSpeechDoneCallback != null
+                                fireAndClearSpeechDone()
+                                if (!hadCb && isAiHandling && isSessionOpen) {
                                     mainHandler.postDelayed({ startListeningSafely() }, 200L)
                                 }
                                 return@launch
@@ -883,13 +985,16 @@ class VoiceAssistantEngine(
                                 onTxPcmSlice = { slice -> callAudioRecorder.writeAiPcm48kStereo(slice) },
                             ) {
                                 isAiSpeaking = false
-                                if (isAiHandling && isSessionOpen) {
+                                val hadCb = pendingSpeechDoneCallback != null
+                                fireAndClearSpeechDone()
+                                if (!hadCb && isAiHandling && isSessionOpen) {
                                     mainHandler.postDelayed({ startListeningSafely() }, 80L)
                                 }
                             }
                         }
                     } else {
                         isAiSpeaking = false
+                        fireAndClearSpeechDone()
                     }
                 }
 
@@ -927,7 +1032,9 @@ class VoiceAssistantEngine(
             val pcm48k = synthesizeNaturalPcm48k(clean, currentConfig, preferCache = true)
             if (pcm48k == null || pcm48k.isEmpty() || !isAiHandling || !isSessionOpen) {
                 isAiSpeaking = false
-                if (isAiHandling && isSessionOpen) {
+                val hadCb = pendingSpeechDoneCallback != null
+                fireAndClearSpeechDone()
+                if (!hadCb && isAiHandling && isSessionOpen) {
                     mainHandler.postDelayed({ startListeningSafely() }, 200L)
                 }
                 return@launch
@@ -937,7 +1044,9 @@ class VoiceAssistantEngine(
                 onTxPcmSlice = { slice -> callAudioRecorder.writeAiPcm48kStereo(slice) },
             ) {
                 isAiSpeaking = false
-                if (isAiHandling && isSessionOpen) {
+                val hadCb = pendingSpeechDoneCallback != null
+                fireAndClearSpeechDone()
+                if (!hadCb && isAiHandling && isSessionOpen) {
                     mainHandler.postDelayed({ startListeningSafely() }, 80L)
                 }
             }
@@ -1336,6 +1445,6 @@ class VoiceAssistantEngine(
 
     companion object {
         private const val TAG = "CallAssistantVoice"
-        private const val REACTIVE_HELLO_PHRASE = "Hello, haan ji?"
+        private const val REACTIVE_HELLO_PHRASE = "Hello"
     }
 }

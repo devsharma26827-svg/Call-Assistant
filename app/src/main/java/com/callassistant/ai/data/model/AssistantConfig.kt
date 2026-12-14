@@ -55,6 +55,8 @@ data class AssistantConfig(
     val groqApiKey: String = "",
     val deepgramApiKey: String = "",
     val livekitUrl: String = "",
+    val livekitApiKey: String = "",
+    val livekitApiSecret: String = "",
     val kokoroTtsUrl: String = "",
     val geminiVoiceName: String = "Aoede",
     val speakGreetingOnAutoPickup: Boolean = false,

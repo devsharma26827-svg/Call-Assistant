@@ -10,10 +10,12 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,16 +25,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,16 +49,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,11 +74,29 @@ import com.callassistant.ai.data.model.CallSummaryNote
 import com.callassistant.ai.data.model.PhoneContactEntry
 import com.callassistant.ai.data.repository.CallSummaryRepository
 import com.callassistant.ai.data.repository.PhoneDataRepository
+import com.callassistant.ai.ui.theme.CallTypeArrowGlyph
+import com.callassistant.ai.ui.theme.FloatingMenuAnchor
+import com.callassistant.ai.ui.theme.FloatingMenuItemData
 import com.callassistant.ai.ui.theme.GlassPalette
 import com.callassistant.ai.ui.theme.LiquidGlassActionPill
-import com.callassistant.ai.ui.theme.LiquidGlassCard
 import com.callassistant.ai.ui.theme.LiquidGlassPill
+import com.callassistant.ai.ui.theme.MoreDotsGlyph
+import com.callassistant.ai.ui.theme.OneDialerAvatar
+import com.callassistant.ai.ui.theme.OneDialerConfirmDialog
+import com.callassistant.ai.ui.theme.OneDialerShapes
+import com.callassistant.ai.ui.theme.OneUIBottomVignette
+import com.callassistant.ai.ui.theme.OneUIFloatingMenuPopup
+import com.callassistant.ai.ui.theme.OneUIGroupCard
+import com.callassistant.ai.ui.theme.OneUIGroupItemData
+import com.callassistant.ai.ui.theme.OneUIStatusBarScrim
+import com.callassistant.ai.ui.theme.RoundIconButton
+import com.callassistant.ai.ui.theme.SquircleCornerShape
 import com.callassistant.ai.ui.theme.bouncyGlowClick
+import com.callassistant.ai.ui.theme.callFrostSurface
+import com.callassistant.ai.ui.theme.floatingMenuAnchor
+import com.callassistant.ai.ui.theme.litSolidCallSurface
+import com.callassistant.ai.ui.theme.onePalette
+import com.callassistant.ai.ui.theme.smokeGlassSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -81,47 +106,72 @@ import java.util.Locale
 data class ContactProfileTarget(
     val contact: PhoneContactEntry?,
     val phoneNumber: String,
-    val displayTitle: String
+    val displayTitle: String,
 )
 
 data class ContactEditorDraft(
     val existingContact: PhoneContactEntry?,
     val initialName: String,
-    val initialPhone: String
+    val initialPhone: String,
 )
 
 data class ContactActionTarget(
     val contact: PhoneContactEntry?,
     val displayName: String,
-    val phoneNumber: String
+    val phoneNumber: String,
 )
 
 private data class ProfileCallTimelineRow(
     val key: String,
     val label: String,
-    val accentColor: Color,
+    val type: CallHistoryType?,
     val dateMillis: Long,
     val durationSeconds: Long,
     val historyEntry: CallHistoryEntry?,
     val summaryNote: CallSummaryNote?,
 )
 
+/**
+ * One Dialer Contact Details Screen (`ContactDetailsScreen`):
+ * Round glass Back / Favourite / Edit / More buttons over a big 112dp avatar and 30sp name,
+ * glass `DetailsActionTile` row (Call, Message, Keypad, Block), `OneUIGroupCard` for number & storage,
+ * and `OneUIGroupCard` for call history + AI transcripts.
+ */
 @Composable
 fun ContactProfileScreen(
     target: ContactProfileTarget,
     allHistory: List<CallHistoryEntry>,
     summaryNotes: List<CallSummaryNote> = emptyList(),
+    isBlocked: Boolean = false,
     onBack: () -> Unit,
     onCall: (String) -> Unit,
     onEditInKeypad: (String) -> Unit,
     onOpenEditor: (ContactEditorDraft) -> Unit,
     onOpenCallDetail: (CallDetailTarget) -> Unit = {},
+    onToggleFavorite: (contactId: Long, nextStarred: Boolean) -> Unit = { _, _ -> },
+    onToggleBlock: (String) -> Unit = {},
+    onDeleteContact: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val palette = MaterialTheme.onePalette
     val contact = target.contact
     val targetDigits = remember(target.phoneNumber) {
         PhoneDataRepository.normalizeDigits(target.phoneNumber)
     }
+
+    var isStarred by remember(contact?.contactId) { mutableStateOf(false) }
+    LaunchedEffect(contact?.contactId) {
+        if (contact != null) {
+            isStarred = withContext(Dispatchers.IO) {
+                PhoneDataRepository.isContactStarred(context, contact.contactId)
+            }
+        }
+    }
+
+    var moreOpen by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val moreAnchor = remember { FloatingMenuAnchor() }
+
     val timelineRows = remember(allHistory, summaryNotes, targetDigits, target.phoneNumber) {
         val matchingEntries = allHistory.filter { entry ->
             val entryDigits = PhoneDataRepository.normalizeDigits(entry.number)
@@ -136,15 +186,10 @@ fun ContactProfileScreen(
                 notes = summaryNotes,
             )
             if (note != null) matchedNoteIds += note.id
-            val color = when (entry.type) {
-                CallHistoryType.MISSED, CallHistoryType.REJECTED, CallHistoryType.BLOCKED -> GlassPalette.AccentCoral
-                CallHistoryType.OUTGOING -> GlassPalette.AccentEmerald
-                else -> GlassPalette.AccentGold
-            }
             ProfileCallTimelineRow(
                 key = "log_${entry.id}",
                 label = entry.type.label,
-                accentColor = color,
+                type = entry.type,
                 dateMillis = entry.dateMillis,
                 durationSeconds = entry.durationSeconds,
                 historyEntry = entry,
@@ -161,7 +206,7 @@ fun ContactProfileScreen(
                 ProfileCallTimelineRow(
                     key = "ai_${note.id}",
                     label = if (note.wasAutoPickedUp) "AI Auto-Pickup" else "AI Handover",
-                    accentColor = GlassPalette.AccentGold,
+                    type = null,
                     dateMillis = note.timestampMillis,
                     durationSeconds = note.durationSeconds,
                     historyEntry = null,
@@ -176,193 +221,195 @@ fun ContactProfileScreen(
             PhoneDataRepository.loadContactBitmap(context, contact?.photoUri)
         }
     }
-
     val dateFormatter = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .bouncyGlowClick(
-                            pressScale = 0.89f,
-                            glowColor = GlassPalette.AccentGold,
-                            shape = CircleShape,
-                            onClick = onBack
-                        )
-                        .background(Color.White.copy(alpha = 0.14f), CircleShape)
-                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_back),
-                        contentDescription = "Back",
-                        modifier = Modifier.size(20.dp),
-                        colorFilter = ColorFilter.tint(Color.White)
-                    )
-                }
-                Text(
-                    text = if (contact != null) "Contact Profile" else "Caller Details",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-
-            LiquidGlassActionPill(
-                text = if (contact != null) "Edit / Photo" else "Save Contact",
-                onClick = {
-                    onOpenEditor(
-                        ContactEditorDraft(
-                            existingContact = contact,
-                            initialName = contact?.displayName ?: "",
-                            initialPhone = target.phoneNumber
-                        )
-                    )
-                },
-                accentColor = GlassPalette.AccentGold
-            )
-        }
-
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.page),
+    ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 76.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            // Centered Big 112dp Avatar + 30sp Name + Action Tiles (ColorOS 17 ContactDetailsScreen)
             item {
-                LiquidGlassCard(tintAlpha = 0.14f) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                onOpenEditor(
+                                    ContactEditorDraft(
+                                        existingContact = contact,
+                                        initialName = contact?.displayName ?: "",
+                                        initialPhone = target.phoneNumber,
+                                    )
+                                )
+                            },
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(92.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        colors = listOf(
-                                            GlassPalette.AccentAmber.copy(alpha = 0.34f),
-                                            GlassPalette.AccentRose.copy(alpha = 0.26f)
-                                        )
-                                    )
-                                )
-                                .border(1.4.dp, Color.White.copy(alpha = 0.55f), CircleShape)
-                                .clickable {
-                                    onOpenEditor(
-                                        ContactEditorDraft(
-                                            existingContact = contact,
-                                            initialName = contact?.displayName ?: "",
-                                            initialPhone = target.phoneNumber
-                                        )
-                                    )
-                                },
-                            contentAlignment = Alignment.Center
+                        OneDialerAvatar(
+                            name = target.displayTitle,
+                            photoBitmap = photoBitmap,
+                            size = 112.dp,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = target.displayTitle,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.4).sp,
+                        color = palette.textPrimary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(26.dp))
+
+                    // ColorOS 17 DetailsActionTiles row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        DetailsActionTile(
+                            label = "Call",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onCall(target.phoneNumber) },
                         ) {
-                            if (photoBitmap != null) {
-                                Image(
-                                    bitmap = photoBitmap!!.asImageBitmap(),
-                                    contentDescription = target.displayTitle,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Text(
-                                    text = computeInitials(target.displayTitle),
-                                    fontSize = 30.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_call_answer),
+                                contentDescription = "Call",
+                                modifier = Modifier.size(22.dp),
+                                colorFilter = ColorFilter.tint(palette.textPrimary),
+                            )
+                        }
+                        DetailsActionTile(
+                            label = "Message",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(target.phoneNumber)}"))
+                                    )
+                                }
+                            },
+                        ) {
+                            Canvas(modifier = Modifier.size(22.dp)) {
+                                val c = palette.textPrimary
+                                val sw = 1.9.dp.toPx()
+                                drawRoundRect(c, Offset(size.width * 0.10f, size.height * 0.18f), androidx.compose.ui.geometry.Size(size.width * 0.80f, size.height * 0.56f), androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx()), style = Stroke(sw))
+                                drawLine(c, Offset(size.width * 0.28f, size.height * 0.40f), Offset(size.width * 0.72f, size.height * 0.40f), strokeWidth = sw, cap = StrokeCap.Round)
+                                drawLine(c, Offset(size.width * 0.28f, size.height * 0.54f), Offset(size.width * 0.56f, size.height * 0.54f), strokeWidth = sw, cap = StrokeCap.Round)
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        Text(
-                            text = target.displayTitle,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = target.phoneNumber,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Color.White.copy(alpha = 0.75f)
-                        )
-                        if (contact?.accountHint != null) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            LiquidGlassPill(
-                                text = "${contact.accountHint} Contact",
-                                accentColor = Color(0xFF5EEAD4)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(18.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        DetailsActionTile(
+                            label = "Keypad",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onEditInKeypad(target.phoneNumber) },
                         ) {
-                            LiquidGlassActionPill(
-                                text = "Call Now",
-                                onClick = { onCall(target.phoneNumber) },
-                                modifier = Modifier.weight(1f),
-                                accentColor = Color(0xFF22C55E)
-                            )
-                            LiquidGlassActionPill(
-                                text = "Keypad",
-                                onClick = { onEditInKeypad(target.phoneNumber) },
-                                modifier = Modifier.weight(1f),
-                                accentColor = GlassPalette.AccentGold
+                            com.callassistant.ai.ui.theme.DialPadDotsGlyph(
+                                color = palette.textPrimary,
+                                size = 22.dp,
                             )
                         }
                     }
                 }
             }
 
+            // Phone Number & Contact Info Group Card
             item {
-                Text(
-                    text = "Call History (${timelineRows.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-            }
-
-            if (timelineRows.isEmpty()) {
-                item {
-                    LiquidGlassCard(tintAlpha = 0.08f) {
-                        Text(
-                            text = "No call history recorded with this number.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.70f)
+                val items = buildList {
+                    add(
+                        OneUIGroupItemData(
+                            title = target.phoneNumber,
+                            subtitle = contact?.accountHint?.let { "$it · Mobile" } ?: "Mobile",
+                            onClick = { onCall(target.phoneNumber) },
+                            trailing = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val cm = context.getSystemService(ClipboardManager::class.java)
+                                            cm?.setPrimaryClip(ClipData.newPlainText("Number", target.phoneNumber))
+                                            Toast.makeText(context, "Number copied", Toast.LENGTH_SHORT).show()
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "Copy",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.accentText,
+                                    )
+                                }
+                            },
+                        )
+                    )
+                    if (isBlocked) {
+                        add(
+                            OneUIGroupItemData(
+                                title = "Blocked",
+                                subtitle = "Incoming calls from this number are rejected",
+                                subtitleColor = palette.error,
+                                value = "Unblock",
+                                onClick = { onToggleBlock(target.phoneNumber) },
+                            )
                         )
                     }
                 }
-            } else {
-                items(timelineRows, key = { it.key }) { row ->
-                    val rowShape = RoundedCornerShape(18.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .bouncyGlowClick(
-                                pressScale = 0.97f,
-                                glowColor = GlassPalette.AccentGold,
-                                shape = rowShape,
+                OneUIGroupCard(items = items)
+            }
+
+            // Recent Calls & AI Transcripts Group Card
+            item {
+                if (timelineRows.isEmpty()) {
+                    OneUIGroupCard(
+                        headerTitle = "Call history",
+                        items = listOf(
+                            OneUIGroupItemData(
+                                title = "No recent calls",
+                                subtitle = "Calls with this contact will appear here",
+                            )
+                        ),
+                    )
+                } else {
+                    OneUIGroupCard(
+                        headerTitle = "Call history (${timelineRows.size})",
+                        items = timelineRows.map { row ->
+                            val hasAudio = row.summaryNote?.recordingFilePath?.isNotBlank() == true
+                            val arrowKind = when (row.type) {
+                                CallHistoryType.OUTGOING -> 1
+                                CallHistoryType.BLOCKED, CallHistoryType.REJECTED -> 3
+                                else -> 0
+                            }
+                            val arrowColor = if (row.type == CallHistoryType.MISSED) palette.error else palette.textSecondary
+                            OneUIGroupItemData(
+                                title = row.label,
+                                subtitle = buildString {
+                                    append(dateFormatter.format(Date(row.dateMillis)))
+                                    if (row.summaryNote?.conciseSummary?.isNotBlank() == true) {
+                                        append(" · ")
+                                        append(row.summaryNote.conciseSummary)
+                                    }
+                                },
+                                leading = {
+                                    CallTypeArrowGlyph(kind = arrowKind, color = arrowColor, size = 16.dp)
+                                },
+                                value = buildString {
+                                    if (row.summaryNote != null) {
+                                        append(if (hasAudio) "AI • Audio · " else "AI · ")
+                                    }
+                                    append(if (row.durationSeconds > 0) "${row.durationSeconds}s" else "—")
+                                },
                                 onClick = {
                                     onOpenCallDetail(
                                         CallDetailTarget(
@@ -375,79 +422,201 @@ fun ContactProfileScreen(
                                             summaryNote = row.summaryNote,
                                         )
                                     )
-                                }
+                                },
                             )
-                            .background(Color.White.copy(alpha = 0.09f), rowShape)
-                            .border(0.8.dp, Color.White.copy(alpha = 0.18f), rowShape)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = row.label,
-                                    color = row.accentColor,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp
-                                )
-                                if (row.summaryNote != null) {
-                                    val hasAudio = row.summaryNote.recordingFilePath.isNotBlank()
-                                    Box(
-                                        modifier = Modifier
-                                            .background(GlassPalette.AccentAmber.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
-                                            .border(0.7.dp, GlassPalette.AccentGold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(
-                                            text = if (hasAudio) "AI Chat • Audio" else "AI Chat",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = GlassPalette.AccentGoldSoft,
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = dateFormatter.format(Date(row.dateMillis)),
-                                color = Color.White.copy(alpha = 0.65f),
-                                fontSize = 12.sp
-                            )
-                            row.summaryNote?.conciseSummary?.takeIf { it.isNotBlank() }?.let { summary ->
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = summary,
-                                    color = Color.White.copy(alpha = 0.78f),
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (row.durationSeconds > 0) "${row.durationSeconds}s" else "—",
-                            color = Color.White.copy(alpha = 0.78f),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
+                        },
+                    )
                 }
             }
+        }
+
+        // Top Progressive Header Blur + Round Glass Buttons (Back | Star | Edit | More)
+        OneUIStatusBarScrim(
+            modifier = Modifier.align(Alignment.TopCenter),
+            extraHeight = 82.dp,
+        )
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RoundIconButton(onClick = onBack, contentDescription = "Back") {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_back),
+                    contentDescription = "Back",
+                    modifier = Modifier.size(22.dp),
+                    colorFilter = ColorFilter.tint(palette.textPrimary),
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (contact != null) {
+                    RoundIconButton(
+                        onClick = {
+                            val next = !isStarred
+                            isStarred = next
+                            onToggleFavorite(contact.contactId, next)
+                        },
+                        contentDescription = if (isStarred) "Remove favourite" else "Add favourite",
+                    ) {
+                        Canvas(modifier = Modifier.size(22.dp)) {
+                            val starColor = if (isStarred) palette.yellow else palette.textPrimary
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val outer = size.minDimension * 0.44f
+                            val inner = outer * 0.45f
+                            val p = androidx.compose.ui.graphics.Path()
+                            for (i in 0 until 10) {
+                                val r = if (i % 2 == 0) outer else inner
+                                val angle = Math.toRadians((i * 36 - 90).toDouble())
+                                val x = (cx + r * kotlin.math.cos(angle)).toFloat()
+                                val y = (cy + r * kotlin.math.sin(angle)).toFloat()
+                                if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                            }
+                            p.close()
+                            if (isStarred) {
+                                drawPath(p, color = starColor)
+                            } else {
+                                drawPath(p, color = starColor, style = Stroke(width = 1.8.dp.toPx()))
+                            }
+                        }
+                    }
+                }
+
+                RoundIconButton(
+                    onClick = {
+                        onOpenEditor(
+                            ContactEditorDraft(
+                                existingContact = contact,
+                                initialName = contact?.displayName ?: "",
+                                initialPhone = target.phoneNumber,
+                            )
+                        )
+                    },
+                    contentDescription = if (contact != null) "Edit" else "Save contact",
+                ) {
+                    Canvas(modifier = Modifier.size(20.dp)) {
+                        val c = palette.textPrimary
+                        val sw = 1.9.dp.toPx()
+                        drawLine(c, Offset(size.width * 0.20f, size.height * 0.80f), Offset(size.width * 0.78f, size.height * 0.22f), strokeWidth = sw, cap = StrokeCap.Round)
+                        drawLine(c, Offset(size.width * 0.65f, size.height * 0.18f), Offset(size.width * 0.84f, size.height * 0.37f), strokeWidth = sw, cap = StrokeCap.Round)
+                    }
+                }
+
+                RoundIconButton(
+                    onClick = { moreOpen = true },
+                    contentDescription = "More",
+                    modifier = Modifier.floatingMenuAnchor(moreAnchor),
+                ) {
+                    MoreDotsGlyph(color = palette.textPrimary, size = 21.dp)
+                }
+            }
+        }
+
+        OneUIFloatingMenuPopup(
+            expanded = moreOpen,
+            anchor = moreAnchor,
+            widthDp = 232f,
+            items = buildList {
+                add(
+                    FloatingMenuItemData(
+                        label = "Share",
+                        onClick = {
+                            runCatching {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, "${target.displayTitle}: ${target.phoneNumber}")
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Contact"))
+                            }
+                        },
+                    )
+                )
+                add(
+                    FloatingMenuItemData(
+                        label = if (isBlocked) "Unblock contact" else "Block contact",
+                        destructive = !isBlocked,
+                        onClick = { onToggleBlock(target.phoneNumber) },
+                    )
+                )
+                if (contact != null) {
+                    add(
+                        FloatingMenuItemData(
+                            label = "Delete",
+                            destructive = true,
+                            onClick = { confirmDelete = true },
+                        )
+                    )
+                }
+            },
+            onDismiss = { moreOpen = false },
+        )
+
+        if (confirmDelete && contact != null) {
+            OneDialerConfirmDialog(
+                title = "Delete ${target.displayTitle}?",
+                message = "This contact will be permanently deleted.",
+                confirmLabel = "Delete",
+                destructive = true,
+                onDismiss = { confirmDelete = false },
+                onConfirm = {
+                    confirmDelete = false
+                    onDeleteContact(contact.contactId)
+                },
+            )
         }
     }
 }
 
 @Composable
+private fun DetailsActionTile(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    val palette = MaterialTheme.onePalette
+    Column(
+        modifier = modifier
+            .height(74.dp)
+            .bouncyGlowClick(shape = OneDialerShapes.Inner, onClick = onClick)
+            .callFrostSurface(OneDialerShapes.Inner),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        icon()
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.textPrimary,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * One Dialer Contact Editor (`ContactEditorScreen` style):
+ * Full-screen ColorOS 17 subpage with centered avatar picker, flat `OneUIGroupCard` fields,
+ * and floating `Cancel | Save` glass pill (`OneUIFloatingCancelSavePill`) at the bottom!
+ */
+@Composable
 fun ContactEditorDialog(
     draft: ContactEditorDraft,
     onDismiss: () -> Unit,
-    onSave: (name: String, phone: String, photoBytes: ByteArray?) -> Unit
+    onSave: (name: String, phone: String, photoBytes: ByteArray?) -> Unit,
 ) {
     val context = LocalContext.current
+    val palette = MaterialTheme.onePalette
     var name by remember(draft) { mutableStateOf(draft.initialName) }
     var phone by remember(draft) { mutableStateOf(draft.initialPhone) }
     var selectedPhotoBytes by remember(draft) { mutableStateOf<ByteArray?>(null) }
@@ -462,7 +631,7 @@ fun ContactEditorDialog(
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+        contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri: Uri? ->
         if (uri != null) {
             selectedPhotoBytes = PhoneDataRepository.decodeAndCompressPhoto(context, uri)
@@ -471,119 +640,176 @@ fun ContactEditorDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        val modalShape = RoundedCornerShape(26.dp)
-        val modalBg = remember {
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xF51E1E1E),
-                    Color(0xFC141416)
-                )
-            )
-        }
-        val modalBorder = remember {
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color(0x4AFFFFFF),
-                    Color(0x18FFFFFF),
-                    Color(0x2EFFFFFF)
-                )
-            )
-        }
-
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .clip(modalShape)
-                .background(brush = modalBg, shape = modalShape)
-                .border(width = 1.2.dp, brush = modalBorder, shape = modalShape)
-                .padding(22.dp)
+                .fillMaxSize()
+                .background(palette.page),
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 76.dp, bottom = 110.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                Text(
-                    text = if (draft.existingContact != null) "Edit Contact" else "New Contact",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-
-                Box(
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .border(1.2.dp, GlassPalette.AccentGold.copy(alpha = 0.65f), CircleShape)
-                        .clickable {
+                // Photo Avatar Picker
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(104.dp)
+                            .clip(CircleShape)
+                            .background(palette.card)
+                            .clickable {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (previewBitmap != null) {
+                            Image(
+                                bitmap = previewBitmap.asImageBitmap(),
+                                contentDescription = "Contact photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            OneDialerAvatar(
+                                name = name.ifBlank { "+" },
+                                size = 104.dp,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = if (previewBitmap != null) "Change photo" else "Add photo",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.accentText,
+                        modifier = Modifier.clickable {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (previewBitmap != null) {
-                        Image(
-                            bitmap = previewBitmap.asImageBitmap(),
-                            contentDescription = "Contact photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Text(
-                            text = if (name.isNotBlank()) computeInitials(name) else "+",
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = GlassPalette.AccentGold
-                        )
-                    }
+                    )
                 }
 
-                Text(
-                    text = "Tap photo to ${if (previewBitmap != null) "change" else "add"} image",
-                    fontSize = 12.sp,
-                    color = GlassPalette.AccentGold,
-                    modifier = Modifier.clickable {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    }
-                )
-
-                GlassInputField(
-                    label = "Full Name",
-                    value = name,
-                    onValueChange = { name = it },
-                    placeholder = "Enter contact name"
-                )
-
-                GlassInputField(
-                    label = "Phone Number",
-                    value = phone,
-                    onValueChange = { phone = it },
-                    placeholder = "Enter phone number"
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                // ColorOS 17 Flat Group Card for Name & Number
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(OneDialerShapes.Card)
+                        .background(palette.card, OneDialerShapes.Card),
                 ) {
-                    LiquidGlassActionPill(
-                        text = "Cancel",
-                        onClick = onDismiss,
-                        modifier = Modifier.weight(1f),
-                        accentColor = Color(0xFF94A3B8)
+                    EditorFieldRow(
+                        label = "Name",
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = "Enter name",
                     )
-                    LiquidGlassActionPill(
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        thickness = 0.8.dp,
+                        color = palette.divider,
+                    )
+                    EditorFieldRow(
+                        label = "Phone",
+                        value = phone,
+                        onValueChange = { phone = it },
+                        placeholder = "Enter phone number",
+                    )
+                }
+            }
+
+            OneUIStatusBarScrim(
+                modifier = Modifier.align(Alignment.TopCenter),
+                extraHeight = 82.dp,
+            )
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RoundIconButton(onClick = onDismiss, contentDescription = "Back") {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_back),
+                        contentDescription = "Back",
+                        modifier = Modifier.size(22.dp),
+                        colorFilter = ColorFilter.tint(palette.textPrimary),
+                    )
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+                Text(
+                    text = if (draft.existingContact != null) "Edit contact" else "New contact",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.3).sp,
+                    color = palette.textPrimary,
+                )
+            }
+
+            OneUIBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
+
+            // One Dialer Floating Cancel | Save Pill
+            val canSave = name.isNotBlank() && phone.isNotBlank()
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                    .height(58.dp)
+                    .callFrostSurface(OneDialerShapes.Round)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(120.dp)
+                        .height(44.dp)
+                        .bouncyGlowClick(shape = OneDialerShapes.Round, onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Cancel",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textPrimary,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(120.dp)
+                        .height(44.dp)
+                        .bouncyGlowClick(
+                            enabled = canSave,
+                            glowColor = palette.green,
+                            shape = OneDialerShapes.Round,
+                            onClick = { onSave(name, phone, selectedPhotoBytes) },
+                        )
+                        .then(
+                            if (canSave) {
+                                Modifier.litSolidCallSurface(palette.green, OneDialerShapes.Round)
+                            } else {
+                                Modifier.background(palette.pill, OneDialerShapes.Round)
+                            }
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
                         text = "Save",
-                        onClick = { onSave(name, phone, selectedPhotoBytes) },
-                        enabled = name.isNotBlank() && phone.isNotBlank(),
-                        modifier = Modifier.weight(1f),
-                        accentColor = Color(0xFF22C55E)
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (canSave) Color.White else palette.textTertiary,
                     )
                 }
             }
@@ -592,35 +818,30 @@ fun ContactEditorDialog(
 }
 
 @Composable
-private fun GlassInputField(
+private fun EditorFieldRow(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
-    placeholder: String
+    placeholder: String,
 ) {
+    val palette = MaterialTheme.onePalette
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 15.dp),
     ) {
         Text(
             text = label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color.White.copy(alpha = 0.72f)
+            fontSize = 13.sp,
+            color = palette.textSecondary,
         )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.White.copy(alpha = 0.10f))
-                .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-        ) {
+        Spacer(modifier = Modifier.height(5.dp))
+        Box(modifier = Modifier.fillMaxWidth()) {
             if (value.isEmpty()) {
                 Text(
                     text = placeholder,
-                    color = Color.White.copy(alpha = 0.40f),
-                    fontSize = 14.sp
+                    fontSize = 17.sp,
+                    color = palette.textTertiary,
                 )
             }
             BasicTextField(
@@ -628,26 +849,20 @@ private fun GlassInputField(
                 onValueChange = onValueChange,
                 singleLine = true,
                 textStyle = TextStyle(
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
+                    color = palette.textPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Normal,
                 ),
-                cursorBrush = SolidColor(GlassPalette.AccentGold),
-                modifier = Modifier.fillMaxWidth()
+                cursorBrush = SolidColor(palette.green),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
 }
 
-fun computeInitials(display: String): String {
-    val parts = display.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-    return when {
-        parts.isEmpty() -> "?"
-        parts.size == 1 -> parts[0].take(2).uppercase()
-        else -> "${parts.first().first()}${parts.last().first()}".uppercase()
-    }
-}
-
+/**
+ * One Dialer bottom-anchored Contact Quick Action Card (`CosCard` style).
+ */
 @Composable
 fun ContactActionMenuDialog(
     target: ContactActionTarget,
@@ -660,9 +875,10 @@ fun ContactActionMenuDialog(
     onEditBeforeCall: (String) -> Unit,
     onToggleFavorite: (contactId: Long, nextStarred: Boolean) -> Unit,
     onToggleBlock: (String) -> Unit,
-    onDeleteContact: (Long) -> Unit
+    onDeleteContact: (Long) -> Unit,
 ) {
     val context = LocalContext.current
+    val palette = MaterialTheme.onePalette
     val contact = target.contact
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -675,8 +891,6 @@ fun ContactActionMenuDialog(
             (targetDigits.isNotEmpty() && entryDigits == targetDigits) || entry.number == target.phoneNumber
         }
     }
-    val dateFormatter = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
-
     val photoBitmap by produceState<Bitmap?>(initialValue = null, key1 = contact?.photoUri) {
         value = withContext(Dispatchers.IO) {
             PhoneDataRepository.loadContactBitmap(context, contact?.photoUri)
@@ -691,287 +905,185 @@ fun ContactActionMenuDialog(
         }
     }
 
-    val dialogShape = RoundedCornerShape(26.dp)
-    val modalBg = remember {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xF51E1E1E),
-                Color(0xFC121214)
-            )
-        )
-    }
+    val dialogShape = SquircleCornerShape(30.dp)
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .clip(dialogShape)
-                .background(modalBg, dialogShape)
-                .border(1.2.dp, Color.White.copy(alpha = 0.28f), dialogShape)
-                .verticalScroll(rememberScrollState())
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                )
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            contentAlignment = Alignment.BottomCenter,
         ) {
-            // Quick Contact Information Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .smokeGlassSurface(shape = dialogShape, modal = true)
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(GlassPalette.AccentAmber.copy(alpha = 0.24f))
-                        .border(1.2.dp, GlassPalette.AccentGold.copy(alpha = 0.6f), CircleShape),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (photoBitmap != null) {
-                        Image(
-                            bitmap = photoBitmap!!.asImageBitmap(),
-                            contentDescription = target.displayName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
+                    OneDialerAvatar(
+                        name = target.displayName,
+                        photoBitmap = photoBitmap,
+                        size = 50.dp,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = computeInitials(target.displayName),
-                            color = GlassPalette.AccentGoldSoft,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
+                            text = target.displayName,
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = target.displayName,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = target.phoneNumber,
-                        color = GlassPalette.AccentGoldSoft,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    val summaryLine = buildString {
-                        if (contact?.accountHint != null) {
-                            append(contact.accountHint)
-                            append(" • ")
-                        }
-                        if (matchingCalls.isNotEmpty()) {
-                            append("${matchingCalls.size} call(s) • Last: ")
-                            append(dateFormatter.format(Date(matchingCalls.first().dateMillis)))
-                        } else {
-                            append("No recent calls")
-                        }
-                    }
-                    Text(
-                        text = summaryLine,
-                        color = Color.White.copy(alpha = 0.65f),
-                        fontSize = 11.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            if (isBlocked || isStarred) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (isStarred) {
-                        LiquidGlassPill(text = "Favorite", accentColor = GlassPalette.AccentGold)
+                        Text(
+                            text = target.phoneNumber,
+                            color = palette.textSecondary,
+                            fontSize = 14.sp,
+                        )
                     }
                     if (isBlocked) {
-                        LiquidGlassPill(text = "Blocked Caller", accentColor = GlassPalette.AccentRed)
+                        LiquidGlassPill(text = "Blocked", accentColor = palette.error)
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(2.dp))
-
-            // Full Standard Dialer Context Menu Actions
-            ContactMenuActionRow(
-                title = "Call",
-                subtitle = target.phoneNumber,
-                accentColor = GlassPalette.AccentEmeraldDeep,
-                onClick = {
-                    onDismiss()
-                    onCall(target.phoneNumber)
-                }
-            )
-
-            ContactMenuActionRow(
-                title = "Send Message (SMS)",
-                subtitle = "Open messaging app for ${target.displayName}",
-                accentColor = GlassPalette.AccentGold,
-                onClick = {
-                    onDismiss()
-                    runCatching {
-                        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(target.phoneNumber)}"))
-                        context.startActivity(intent)
-                    }
-                }
-            )
-
-            ContactMenuActionRow(
-                title = "View Full Profile & Call Log",
-                subtitle = "${matchingCalls.size} logged call(s)",
-                accentColor = GlassPalette.AccentGoldSoft,
-                onClick = {
-                    onDismiss()
-                    onOpenProfile()
-                }
-            )
-
-            ContactMenuActionRow(
-                title = if (contact != null) "Edit Contact / Photo" else "Add to Contacts",
-                subtitle = if (contact != null) "Rename, update number or set photo" else "Save this number to phonebook",
-                accentColor = GlassPalette.AccentGold,
-                onClick = {
-                    onDismiss()
-                    onOpenEdit()
-                }
-            )
-
-            ContactMenuActionRow(
-                title = "Edit Number Before Call",
-                subtitle = "Load into Keypad to adjust digits or prefix",
-                accentColor = Color.White,
-                onClick = {
-                    onDismiss()
-                    onEditBeforeCall(target.phoneNumber)
-                }
-            )
-
-            ContactMenuActionRow(
-                title = "Copy Number",
-                subtitle = target.phoneNumber,
-                accentColor = Color.White,
-                onClick = {
-                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                    clipboard?.setPrimaryClip(ClipData.newPlainText("Phone Number", target.phoneNumber))
-                    Toast.makeText(context, "Number copied", Toast.LENGTH_SHORT).show()
-                    onDismiss()
-                }
-            )
-
-            ContactMenuActionRow(
-                title = "Share Contact",
-                subtitle = "Send name & number via apps",
-                accentColor = Color.White,
-                onClick = {
-                    onDismiss()
-                    runCatching {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "${target.displayName}: ${target.phoneNumber}")
+                OneUIGroupCard(
+                    items = buildList {
+                        add(
+                            OneUIGroupItemData(
+                                title = "Call",
+                                value = target.phoneNumber,
+                                onClick = {
+                                    onDismiss()
+                                    onCall(target.phoneNumber)
+                                },
+                            )
+                        )
+                        add(
+                            OneUIGroupItemData(
+                                title = "Send message",
+                                onClick = {
+                                    onDismiss()
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(target.phoneNumber)}"))
+                                        )
+                                    }
+                                },
+                            )
+                        )
+                        add(
+                            OneUIGroupItemData(
+                                title = "View details",
+                                value = if (matchingCalls.isNotEmpty()) "${matchingCalls.size}" else null,
+                                onClick = {
+                                    onDismiss()
+                                    onOpenProfile()
+                                },
+                            )
+                        )
+                        add(
+                            OneUIGroupItemData(
+                                title = if (contact != null) "Edit contact" else "Add to contacts",
+                                onClick = {
+                                    onDismiss()
+                                    onOpenEdit()
+                                },
+                            )
+                        )
+                        add(
+                            OneUIGroupItemData(
+                                title = "Edit number before call",
+                                onClick = {
+                                    onDismiss()
+                                    onEditBeforeCall(target.phoneNumber)
+                                },
+                            )
+                        )
+                        add(
+                            OneUIGroupItemData(
+                                title = "Copy number",
+                                onClick = {
+                                    val cm = context.getSystemService(ClipboardManager::class.java)
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Phone Number", target.phoneNumber))
+                                    Toast.makeText(context, "Number copied", Toast.LENGTH_SHORT).show()
+                                    onDismiss()
+                                },
+                            )
+                        )
+                        if (contact != null) {
+                            add(
+                                OneUIGroupItemData(
+                                    title = if (isStarred) "Remove from favourites" else "Add to favourites",
+                                    onClick = {
+                                        val next = !isStarred
+                                        isStarred = next
+                                        onToggleFavorite(contact.contactId, next)
+                                    },
+                                )
+                            )
                         }
-                        context.startActivity(Intent.createChooser(shareIntent, "Share Contact"))
-                    }
-                }
-            )
+                        add(
+                            OneUIGroupItemData(
+                                title = if (isBlocked) "Unblock" else "Block",
+                                subtitleColor = if (isBlocked) palette.green else palette.error,
+                                onClick = {
+                                    onToggleBlock(target.phoneNumber)
+                                    onDismiss()
+                                },
+                            )
+                        )
+                        if (contact != null) {
+                            add(
+                                OneUIGroupItemData(
+                                    title = if (confirmDelete) "Tap again to confirm delete" else "Delete contact",
+                                    onClick = {
+                                        if (!confirmDelete) {
+                                            confirmDelete = true
+                                        } else {
+                                            onDeleteContact(contact.contactId)
+                                        }
+                                    },
+                                )
+                            )
+                        }
+                    },
+                )
 
-            if (contact != null) {
-                ContactMenuActionRow(
-                    title = if (isStarred) "Remove from Favorites" else "Add to Favorites",
-                    subtitle = if (isStarred) "Currently starred in contacts" else "Mark as favorite contact",
-                    accentColor = GlassPalette.AccentGold,
-                    onClick = {
-                        val next = !isStarred
-                        isStarred = next
-                        onToggleFavorite(contact.contactId, next)
-                    }
+                LiquidGlassActionPill(
+                    text = "Cancel",
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-
-            ContactMenuActionRow(
-                title = if (isBlocked) "Unblock Caller" else "Block / Reject Calls",
-                subtitle = if (isBlocked) "Allow calls from this number again" else "Auto-reject incoming calls via Call Screening",
-                accentColor = if (isBlocked) GlassPalette.AccentEmerald else GlassPalette.AccentRed,
-                onClick = {
-                    onToggleBlock(target.phoneNumber)
-                    onDismiss()
-                }
-            )
-
-            if (contact != null) {
-                ContactMenuActionRow(
-                    title = if (confirmDelete) "Tap Again to Confirm Delete" else "Delete Contact",
-                    subtitle = if (confirmDelete) "Permanently removes ${target.displayName}" else "Remove from phone contacts",
-                    accentColor = GlassPalette.AccentRed,
-                    onClick = {
-                        if (!confirmDelete) {
-                            confirmDelete = true
-                        } else {
-                            onDeleteContact(contact.contactId)
-                        }
-                    }
-                )
-            }
-
-            LiquidGlassActionPill(
-                text = "Close",
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth(),
-                accentColor = Color.White.copy(alpha = 0.65f)
-            )
         }
     }
 }
 
-@Composable
-private fun ContactMenuActionRow(
-    title: String,
-    subtitle: String,
-    accentColor: Color,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(15.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .bouncyGlowClick(
-                pressScale = 0.96f,
-                glowColor = accentColor,
-                glowAlphaMax = 0.34f,
-                shape = shape,
-                onClick = onClick
-            )
-            .background(Color.White.copy(alpha = 0.08f), shape)
-            .border(0.8.dp, accentColor.copy(alpha = 0.32f), shape)
-            .padding(horizontal = 13.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                color = Color.White.copy(alpha = 0.62f),
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(accentColor.copy(alpha = 0.85f))
-        )
+fun computeInitials(display: String): String {
+    val parts = display.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return when {
+        parts.isEmpty() -> "?"
+        parts.size == 1 -> parts[0].take(2).uppercase()
+        else -> "${parts.first().first()}${parts.last().first()}".uppercase()
     }
 }

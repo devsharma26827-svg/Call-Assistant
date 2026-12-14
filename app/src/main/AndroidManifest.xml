@@ -14,8 +14,7 @@
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
 
-    <!-- Phase 2–4 Readiness: Overlay UI, Audio, Notifications & Android 15 FGS/Battery -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Phase 2–4 Readiness: Audio, Notifications & Android 15 Battery -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -99,11 +98,6 @@
                 <action android:name="android.telecom.InCallService" />
             </intent-filter>
         </service>
-
-        <service
-            android:name=".overlay.CallOverlayService"
-            android:exported="false"
-            android:foregroundServiceType="phoneCall|microphone" />
 
         <activity
             android:name=".IncomingCallActivity"

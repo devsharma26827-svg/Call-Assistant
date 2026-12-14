@@ -2,11 +2,12 @@ package com.callassistant.ai.voice
 
 import com.callassistant.ai.data.model.AssistantConfig
 import com.callassistant.voicecore.MultiKeyGeminiClient
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -57,7 +58,7 @@ class GeminiLlmClient(
         val result = multiKeyClient.generateContent(
             apiKeys = keys,
             prompt = prompt,
-            temperature = 0.4,
+            temperature = 0.35,
             maxOutputTokens = 72,
         )
         return result.text
@@ -109,10 +110,13 @@ class GroqLlmClient(
                     put("role", "system")
                     put(
                         "content",
-                        "You are a warm, natural human call assistant answering on behalf of $owner " +
-                            "who could not pick up in 7 seconds. Speak in super crisp, friendly everyday Hinglish " +
-                            "(matching caller's language) in 1 short sentence of 8–15 words max. " +
-                            "Always refer to the owner as '$owner', never 'woh'. Never ask about OTPs.",
+                        "You are a very polite, respectful, warm call assistant answering calls on behalf of $owner (college faculty, elders, or friends may call — ALWAYS speak with utmost respect using 'ji' and 'aap', NEVER say 'Arre', 'tu/tum', 'yaar', or blunt 'Nahi'). " +
+                            "No pre-greeting was played at pickup: " +
+                            "(1) If caller just says 'Hello'/'Hi'/'Haan' first, reply simply and politely 'Hello, haan ji?' (3-4 words). " +
+                            "(2) If caller asks 'Kaun?' / 'Who is this?', say 'Namaste ji, main $owner ki assistant bol rahi hoon — batayein kya kaam hai?' " +
+                            "(3) If caller asks to talk to $owner without stating why, politely say '$owner abhi thode busy hain ji — aap batayenge kya kaam hai? Main unhe pooch kar batati hoon.' " +
+                            "(4) Once caller shares the reason/message, say warmly: 'Theek hai ji, main $owner ko bata deti hoon. Agar woh free honge toh aapka call pick kar lenge, warna main unhe aapka message de dungi.' " +
+                            "Keep every reply to 1-2 short natural sentences, matching caller's Hinglish/English language, never asking OTPs.",
                     )
                 },
             )
@@ -207,9 +211,8 @@ class GroqLlmClient(
 
     companion object {
         private val GROQ_MODEL_CANDIDATES = listOf(
-            "qwen/qwen3.8-27b",
             "openai/gpt-oss-20b",
-            "llama-3.1-8b-instant",
+            "qwen/qwen3.8-27b",
         )
     }
 }
@@ -246,14 +249,24 @@ class OfflineFallbackResponder : LlmProviderClient {
             lower.containsAny("meeting", "office", "client", "project", "interview", "kal") ->
                 "Bilkul, $owner abhi thode busy hain. Aap timing aur kaam bata dein taaki main unko exact message de sakoon."
 
-            lower.containsAny("hello", "hi", "hey", "namaste", "kaun", "who is this", "sunai") && callerTurnCount == 0 ->
-                "Haan ji namaste! $owner abhi busy hain, main unki assistant bol rahi hoon — bataiye kya kaam tha?"
+            lower.containsAny("kaun", "who is this", "who are you", "who's this", "kis se baat", "kaun bol") ->
+                "Namaste ji, main $owner ki assistant bol rahi hoon — batayein aapko kya kaam hai?"
+
+            lower.trim().replace(Regex("[^a-z ]"), "") in setOf("hello", "hi", "hey", "haan", "han", "hanji", "hlo") && callerTurnCount <= 1 ->
+                "Hello, haan ji?"
+
+            lower.containsAny("hello", "hi", "hey") && callerTurnCount == 0 && lower.length <= 18 ->
+                "Hello, haan ji?"
+
+            lower.containsAny("baat karni", "baat ho sakti", "free hai", "kahan hai", "kahan hain", "baat kara") &&
+                !lower.containsAny("urgent", "delivery", "meeting", "college", "class", "exam", "project", "assignment", "message", "regarding", "liye") ->
+                "Ji, $owner abhi thode busy hain — kya aap batayenge kya kaam tha? Main unhe pooch kar batati hoon."
 
             lower.containsAny("bye", "thank", "dhanyawad", "theek hai", "okay", "ok", "bas") ->
-                "Thank you! Aapka message $owner ke liye save kar liya hai. Have a nice day!"
+                "Dhanyawad ji! Main $owner ko aapka message zaroor de dungi."
 
             else ->
-                "Ji note kar liya hai, main $owner ko bata dungi: \"${callerText.take(80)}\". Kuch aur add karwana hai?"
+                "Theek hai ji, main $owner ko bata deti hoon. Agar woh free honge toh aapka call pick kar lenge, warna main unhe aapka message zaroor de dungi."
         }
     }
 
@@ -313,8 +326,14 @@ private fun buildReplyPrompt(
     history: List<LlmTurn>,
     ownerName: String,
 ): String = buildString {
-    appendLine("You are a warm, natural human assistant answering a phone call on behalf of $ownerName in natural everyday Hinglish (matching the caller's language).")
-    appendLine("Always refer to the owner by name '$ownerName' (for example '$ownerName abhi busy hain'), NEVER generic 'woh'. Sound super quick and conversational — 1 short sentence (8-15 words max), zero bullet points.")
+    appendLine("You are a very polite, respectful, warm executive call assistant managing a phone call on behalf of $ownerName (college professors/faculty, elders, family, or colleagues may call).")
+    appendLine("Tone rules (CRITICAL): ALWAYS speak respectfully using 'ji' and 'aap'. NEVER be blunt or casual — NEVER start with flat 'Nahi...' and NEVER use 'Arre', 'yaar', 'tu', 'tum', or 'bro'.")
+    appendLine("Conversation flow:")
+    appendLine("1. No automatic intro was spoken at pickup. If history is empty and caller only says Hello/Hi/Haan, reply very briefly and politely: 'Hello, haan ji?' (3-4 words).")
+    appendLine("2. If caller asks 'Kaun?' / 'Who is this?' / 'Kaun baat kar raha hai?', reply politely: 'Namaste ji, main $ownerName ki assistant bol rahi hoon — batayein aapko kya kaam hai?'")
+    appendLine("3. If caller asks to speak with $ownerName without explaining why yet, reply politely: 'Ji, $ownerName abhi thode busy hain — kya aap batayenge kya kaam tha? Main unhe pooch kar batati hoon.'")
+    appendLine("4. Once caller shares their work or message, reply warmly: 'Theek hai ji, main $ownerName ko bata deti hoon. Agar woh free honge toh aapka call pick kar lenge, warna main unhe aapka message zaroor de dungi.'")
+    appendLine("Keep responses concise (1-2 short natural sentences), match caller's Hinglish/English language, and never say 'woh' without respect or reveal private details.")
     if (callerText.startsWith(WHISPER_PREFIX)) {
         appendLine("IMPORTANT: The phone owner typed a private live Whisper instruction for you. Smoothly ask or convey this to the caller without saying the word 'whisper'.")
     }
@@ -351,32 +370,39 @@ private fun parseSummaryText(raw: String): Pair<String, List<String>> {
 
 private fun String.containsAny(vararg keywords: String): Boolean = keywords.any { contains(it) }
 
+private val sharedLlmOkHttpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(4, 3, TimeUnit.MINUTES))
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(4, TimeUnit.SECONDS)
+        .build()
+}
+
+private val LLM_JSON_MEDIA_TYPE = "application/json; charset=UTF-8".toMediaType()
+
 private fun postJson(
     urlString: String,
     body: String,
     headers: Map<String, String>,
     timeoutMs: Int,
 ): String? {
-    var conn: HttpURLConnection? = null
     return runCatching {
-        val url = URL(urlString)
-        conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            setRequestProperty("User-Agent", "CallAssistant-Android/1.0")
-            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        val client = if (timeoutMs == 7000) {
+            sharedLlmOkHttpClient
+        } else {
+            sharedLlmOkHttpClient.newBuilder()
+                .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .build()
         }
-        OutputStreamWriter(conn!!.outputStream, Charsets.UTF_8).use { writer ->
-            writer.write(body)
-            writer.flush()
+        val builder = Request.Builder()
+            .url(urlString)
+            .addHeader("User-Agent", "CallAssistant-Android/1.0")
+            .post(body.toRequestBody(LLM_JSON_MEDIA_TYPE))
+        headers.forEach { (k, v) -> builder.addHeader(k, v) }
+        client.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            resp.body?.string()
         }
-        val code = conn!!.responseCode
-        val stream = if (code in 200..299) conn!!.inputStream else return null
-        BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-    }.getOrNull().also {
-        conn?.disconnect()
-    }
+    }.getOrNull()
 }

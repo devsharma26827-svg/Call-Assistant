@@ -473,21 +473,21 @@ fun ContactEditorDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        val modalShape = RoundedCornerShape(28.dp)
+        val modalShape = RoundedCornerShape(26.dp)
         val modalBg = remember {
             Brush.verticalGradient(
                 colors = listOf(
-                    Color(0xF71B1424),
-                    Color(0xFC0E0B13)
+                    Color(0xF51E1E1E),
+                    Color(0xFC141416)
                 )
             )
         }
         val modalBorder = remember {
-            Brush.linearGradient(
+            Brush.verticalGradient(
                 colors = listOf(
-                    Color(0x88FFFFFF),
-                    Color(0x28FFFFFF),
-                    Color(0x66FBBF24)
+                    Color(0x4AFFFFFF),
+                    Color(0x18FFFFFF),
+                    Color(0x2EFFFFFF)
                 )
             )
         }
@@ -691,12 +691,12 @@ fun ContactActionMenuDialog(
         }
     }
 
-    val dialogShape = RoundedCornerShape(28.dp)
+    val dialogShape = RoundedCornerShape(26.dp)
     val modalBg = remember {
         Brush.verticalGradient(
             colors = listOf(
-                Color(0xF81A1424),
-                Color(0xFC0B090F)
+                Color(0xF51E1E1E),
+                Color(0xFC121214)
             )
         )
     }

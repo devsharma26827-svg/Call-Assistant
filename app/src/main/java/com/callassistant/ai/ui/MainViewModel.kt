@@ -337,7 +337,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateAssistantConfig(transform: (AssistantConfig) -> AssistantConfig) {
+        val before = assistantConfig.value
         configRepository.updateConfig(transform)
+        val after = configRepository.current()
+        if (before.geminiVoiceName != after.geminiVoiceName ||
+            before.greetingMessage != after.greetingMessage ||
+            before.ownerName != after.ownerName ||
+            before.speakGreetingOnAutoPickup != after.speakGreetingOnAutoPickup
+        ) {
+            app.voiceAssistantEngine.invalidateGreetingCacheAndPrewarm()
+        }
     }
 
     fun deleteSummaryNote(id: String) {

@@ -116,6 +116,7 @@ class AssistantInCallService : InCallService() {
                     callerTitle = name ?: phone
                 )
                 if (isNewActiveConnection) {
+                    CallOverlayService.start(this@AssistantInCallService)
                     val app = application as? CallAssistantApp
                     val voiceEngine = app?.voiceAssistantEngine
                     voiceEngine?.onCallConnected(

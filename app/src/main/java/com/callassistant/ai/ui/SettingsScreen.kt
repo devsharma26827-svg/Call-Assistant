@@ -64,6 +64,7 @@ import com.callassistant.ai.ui.theme.LiquidGlassActionPill
 import com.callassistant.ai.ui.theme.LiquidGlassCard
 import com.callassistant.ai.ui.theme.LiquidGlassPill
 import com.callassistant.ai.ui.theme.bouncyGlowClick
+import com.callassistant.ai.ui.theme.smokeGlassSurface
 import com.callassistant.ai.voice.BridgeConnectionStatus
 import com.callassistant.voicecore.GeminiRotationSnapshot
 import java.text.SimpleDateFormat
@@ -152,22 +153,21 @@ fun SettingsScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(40.dp)
                             .bouncyGlowClick(
                                 pressScale = 0.89f,
-                                glowColor = GlassPalette.AccentGold,
+                                glowColor = Color.White,
                                 shape = CircleShape,
                                 onClick = onBack
                             )
-                            .background(Color.White.copy(alpha = 0.14f), CircleShape)
-                            .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                            .smokeGlassSurface(CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_back),
                             contentDescription = "Back to Dialer",
                             modifier = Modifier.size(20.dp),
-                            colorFilter = ColorFilter.tint(Color.White)
+                            colorFilter = ColorFilter.tint(GlassPalette.TextWhite)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -175,14 +175,14 @@ fun SettingsScreen(
                             text = "Assistant Settings",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            color = GlassPalette.TextWhite,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Roles, Permissions & Call Logs",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.68f),
+                            color = GlassPalette.TextAsh,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -192,7 +192,7 @@ fun SettingsScreen(
                 LiquidGlassActionPill(
                     text = "Refresh",
                     onClick = onRefreshStatus,
-                    accentColor = Color(0xFFFBBF24)
+                    accentColor = GlassPalette.CharcoalPillActive
                 )
             }
         }
@@ -254,7 +254,7 @@ fun SettingsScreen(
                             },
                             onClick = if (readiness.hasOverlayPermission) onPreviewOverlay else onOpenOverlaySettings,
                             modifier = Modifier.fillMaxWidth(),
-                            accentColor = Color(0xFFF59E0B)
+                            accentColor = GlassPalette.CallGreen
                         )
                     }
                 }
@@ -553,8 +553,8 @@ private fun ApiControlCenterScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf("Aoede", "Kore", "Puck", "Charon").forEach { voice ->
-                                val selected = config.geminiVoiceName == voice
+                            listOf("Aoede", "Cleo", "Kore", "Puck", "Charon").forEach { voice ->
+                                val selected = config.geminiVoiceName.equals(voice, ignoreCase = true)
                                 LiquidGlassActionPill(
                                     text = voice,
                                     onClick = { onUpdateConfig { it.copy(geminiVoiceName = voice) } },
@@ -715,9 +715,9 @@ private fun ReadinessSummaryCard(readiness: Phase1ReadinessState) {
             "Setup Required — Grant Roles & Permissions"
     }
     val badgeColor = when {
-        readiness.isFullPhase1Complete -> Color(0xFF34D399)
-        readiness.isCallDetectionReady -> Color(0xFFFBBF24)
-        else -> Color(0xFFFBBF24)
+        readiness.isFullPhase1Complete -> GlassPalette.PhoneGreen
+        readiness.isCallDetectionReady -> GlassPalette.SectionMist
+        else -> GlassPalette.AlertCoral
     }
 
     LiquidGlassCard(tintAlpha = 0.14f) {
@@ -848,7 +848,7 @@ private fun PermissionsAndSafeguardsCard(
                     text = "Grant ${readiness.missingRuntimePermissions.size} Missing Permission(s)",
                     onClick = onRequestMissingPermissions,
                     modifier = Modifier.fillMaxWidth(),
-                    accentColor = Color(0xFFF59E0B)
+                    accentColor = GlassPalette.CallGreen
                 )
             }
 
@@ -903,7 +903,7 @@ private fun PermissionItemRow(item: PermissionStatusItem) {
         Spacer(modifier = Modifier.width(8.dp))
         LiquidGlassPill(
             text = if (item.isGranted) "Granted" else "Pending",
-            accentColor = if (item.isGranted) Color(0xFF34D399) else Color(0xFFFBBF24)
+            accentColor = if (item.isGranted) GlassPalette.PhoneGreen else GlassPalette.AlertCoral
         )
     }
 }
@@ -937,13 +937,13 @@ private fun SettingsActionRow(
         }
         Spacer(modifier = Modifier.width(12.dp))
         if (isGranted) {
-            LiquidGlassPill(text = buttonLabel, accentColor = Color(0xFF34D399))
+            LiquidGlassPill(text = buttonLabel, accentColor = GlassPalette.PhoneGreen)
         } else {
             LiquidGlassActionPill(
                 text = buttonLabel,
                 onClick = onClick,
                 enabled = enabled,
-                accentColor = Color(0xFFFBBF24)
+                accentColor = GlassPalette.CallGreen
             )
         }
     }
@@ -1051,10 +1051,10 @@ private fun Phase3VoiceConfigCard(
                         onUpdateConfig { it.copy(autoPickupEnabled = enabled) }
                     },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.Black,
-                        checkedTrackColor = GlassPalette.AccentGold,
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = GlassPalette.CallGreen,
                         uncheckedThumbColor = Color.White.copy(alpha = 0.7f),
-                        uncheckedTrackColor = Color.White.copy(alpha = 0.18f)
+                        uncheckedTrackColor = GlassPalette.CharcoalPill
                     )
                 )
             }
@@ -1120,7 +1120,7 @@ private fun Phase3VoiceConfigCard(
                         text = shortLabel,
                         onClick = { onUpdateConfig { it.copy(preferredProvider = provider) } },
                         modifier = Modifier.weight(1f),
-                        accentColor = if (selected) GlassPalette.AccentGold else Color.White.copy(alpha = 0.45f)
+                        accentColor = if (selected) GlassPalette.CallGreen else GlassPalette.CharcoalPill
                     )
                 }
             }
@@ -1136,15 +1136,77 @@ private fun Phase3VoiceConfigCard(
             )
 
             Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = config.greetingMessage,
-                onValueChange = { value -> onUpdateConfig { it.copy(greetingMessage = value) } },
-                label = { Text("Auto-Pickup AI Greeting") },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 2,
-                maxLines = 3,
-                colors = fieldColors
+            Text(
+                text = "Gemini AI Voice (${config.geminiVoiceName})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White
             )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("Aoede", "Cleo", "Kore", "Puck").forEach { voice ->
+                    val selected = config.geminiVoiceName.equals(voice, ignoreCase = true)
+                    LiquidGlassActionPill(
+                        text = voice,
+                        onClick = { onUpdateConfig { it.copy(geminiVoiceName = voice) } },
+                        modifier = Modifier.weight(1f),
+                        accentColor = if (selected) GlassPalette.CallGreen else GlassPalette.CharcoalPill
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Speak Pre-Greeting on Pickup",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White
+                    )
+                    Text(
+                        text = if (config.speakGreetingOnAutoPickup) {
+                            "Speaks intro immediately when call connects"
+                        } else {
+                            "Off • Waits for caller's 'Hello' first, then responds"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.68f)
+                    )
+                }
+                Switch(
+                    checked = config.speakGreetingOnAutoPickup,
+                    onCheckedChange = { enabled ->
+                        onUpdateConfig { it.copy(speakGreetingOnAutoPickup = enabled) }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = GlassPalette.CallGreen,
+                        uncheckedThumbColor = Color.White.copy(alpha = 0.7f),
+                        uncheckedTrackColor = GlassPalette.CharcoalPill
+                    )
+                )
+            }
+
+            if (config.speakGreetingOnAutoPickup) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = config.greetingMessage,
+                    onValueChange = { value -> onUpdateConfig { it.copy(greetingMessage = value) } },
+                    label = { Text("Auto-Pickup AI Greeting") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    maxLines = 3,
+                    colors = fieldColors
+                )
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
             Row(
@@ -1425,8 +1487,10 @@ private fun Phase4VoipBridgeCard(
                     checked = config.muteAiOnOwnerPhone,
                     onCheckedChange = { enabled -> onUpdateConfig { it.copy(muteAiOnOwnerPhone = enabled) } },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.Black,
-                        checkedTrackColor = GlassPalette.AccentEmerald
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = GlassPalette.CallGreen,
+                        uncheckedThumbColor = Color.White.copy(alpha = 0.7f),
+                        uncheckedTrackColor = GlassPalette.CharcoalPill
                     )
                 )
             }
@@ -1440,14 +1504,16 @@ private fun Phase4VoipBridgeCard(
                 Text(
                     text = "Auto Spam / Fraud Guard",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White
+                    color = GlassPalette.TextWhite
                 )
                 Switch(
                     checked = config.autoSpamGuardEnabled,
                     onCheckedChange = { enabled -> onUpdateConfig { it.copy(autoSpamGuardEnabled = enabled) } },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.Black,
-                        checkedTrackColor = GlassPalette.AccentGold
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = GlassPalette.CallGreen,
+                        uncheckedThumbColor = Color.White.copy(alpha = 0.7f),
+                        uncheckedTrackColor = GlassPalette.CharcoalPill
                     )
                 )
             }
@@ -1460,14 +1526,16 @@ private fun Phase4VoipBridgeCard(
                 Text(
                     text = "Extract Call Action Reminders",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White
+                    color = GlassPalette.TextWhite
                 )
                 Switch(
                     checked = config.autoExtractReminders,
                     onCheckedChange = { enabled -> onUpdateConfig { it.copy(autoExtractReminders = enabled) } },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.Black,
-                        checkedTrackColor = GlassPalette.AccentEmerald
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = GlassPalette.CallGreen,
+                        uncheckedThumbColor = Color.White.copy(alpha = 0.7f),
+                        uncheckedTrackColor = GlassPalette.CharcoalPill
                     )
                 )
             }

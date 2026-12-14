@@ -14,6 +14,7 @@ object Pcm48kResampler {
         samples: ShortArray,
         sampleRate: Int,
         channels: Int,
+        applyFadeEdges: Boolean = true,
     ): ByteArray {
         if (samples.isEmpty() || sampleRate <= 0 || channels <= 0) return ByteArray(0)
         val frameCount = samples.size / channels
@@ -33,7 +34,7 @@ object Pcm48kResampler {
         val outFrames = ((frameCount.toLong() * 48000L) / sampleRate).toInt().coerceAtLeast(1)
         val out = ByteArray(outFrames * 4)
         val bb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
-        val fadeSamples = min(240, outFrames / 4) // 5ms soft ramp eliminates click/pop on AudioTrack
+        val fadeSamples = if (applyFadeEdges) min(240, outFrames / 4) else 0 // 5ms soft ramp eliminates click/pop on AudioTrack
 
         for (i in 0 until outFrames) {
             val raw = if (sampleRate == 48000 && i < frameCount) {

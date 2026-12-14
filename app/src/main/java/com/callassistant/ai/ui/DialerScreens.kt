@@ -69,16 +69,18 @@ import com.callassistant.ai.ui.theme.LiquidGlassActionPill
 import com.callassistant.ai.ui.theme.LiquidGlassCard
 import com.callassistant.ai.ui.theme.bouncyGlowClick
 import com.callassistant.ai.ui.theme.bouncyGlowCombinedClick
-import com.callassistant.ai.ui.theme.LiquidGlassPill
+import com.callassistant.ai.ui.theme.callFrostSurface
+import com.callassistant.ai.ui.theme.litSolidCallSurface
+import com.callassistant.ai.ui.theme.smokeGlassSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val RowShape = RoundedCornerShape(20.dp)
-private val RowBgColor = Color(0x18FFFFFF)
-private val RowBorderColor = Color(0x26FFFFFF)
+private val RowShape = RoundedCornerShape(24.dp)
+private val RowBgColor = GlassPalette.CharcoalCard
+private val RowBorderColor = Color(0x16FFFFFF)
 
 @Composable
 fun RecentsTabContent(
@@ -278,19 +280,18 @@ fun ContactsTabContent(
                     .size(44.dp)
                     .bouncyGlowClick(
                         pressScale = 0.89f,
-                        glowColor = GlassPalette.AccentGold,
+                        glowColor = Color.White,
                         shape = CircleShape,
                         onClick = onNewContact
                     )
-                    .background(GlassPalette.AccentAmber.copy(alpha = 0.24f), CircleShape)
-                    .border(1.dp, GlassPalette.AccentGold.copy(alpha = 0.55f), CircleShape),
+                    .smokeGlassSurface(CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_add),
                     contentDescription = "New Contact",
-                    modifier = Modifier.size(22.dp),
-                    colorFilter = ColorFilter.tint(Color.White)
+                    modifier = Modifier.size(21.dp),
+                    colorFilter = ColorFilter.tint(GlassPalette.TextWhite)
                 )
             }
         }
@@ -369,7 +370,7 @@ fun KeypadTabContent(
             .padding(bottom = 92.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Bounded top search area: scrolls smoothly without ever shifting or squishing the dialpad below
+        // Bounded top T9 search area inside One Dialer Charcoal card
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -381,10 +382,10 @@ fun KeypadTabContent(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xD814101B))
-                        .border(0.9.dp, GlassPalette.AccentGold.copy(alpha = 0.28f), RoundedCornerShape(18.dp)),
-                    contentPadding = PaddingValues(vertical = 4.dp),
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(GlassPalette.CharcoalCard)
+                        .border(0.8.dp, Color(0x20FFFFFF), RoundedCornerShape(24.dp)),
+                    contentPadding = PaddingValues(vertical = 6.dp),
                     reverseLayout = true
                 ) {
                     items(
@@ -396,48 +397,47 @@ fun KeypadTabContent(
                                 .fillMaxWidth()
                                 .bouncyGlowClick(
                                     pressScale = 0.97f,
-                                    glowColor = GlassPalette.AccentGold,
-                                    shape = RoundedCornerShape(14.dp),
+                                    glowColor = Color.White,
+                                    shape = RoundedCornerShape(16.dp),
                                     onClick = { onSelectSuggestion(contact.phoneNumber) }
                                 )
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = contact.displayName,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.5.sp,
+                                    color = GlassPalette.TextWhite,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 15.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = contact.phoneNumber,
-                                    color = GlassPalette.AccentGoldSoft,
-                                    fontSize = 11.5.sp,
+                                    color = GlassPalette.TextAsh,
+                                    fontSize = 12.5.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(32.dp)
                                     .bouncyGlowClick(
                                         pressScale = 0.88f,
-                                        glowColor = GlassPalette.AccentEmerald,
+                                        glowColor = GlassPalette.CallGreen,
                                         shape = CircleShape,
                                         onClick = { onCallClick(contact.phoneNumber) }
                                     )
-                                    .background(GlassPalette.AccentEmeraldDeep.copy(alpha = 0.28f), CircleShape)
-                                    .border(0.8.dp, GlassPalette.AccentEmeraldDeep.copy(alpha = 0.65f), CircleShape),
+                                    .litSolidCallSurface(GlassPalette.CallGreen, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Image(
                                     painter = painterResource(id = R.drawable.ic_call_answer),
                                     contentDescription = "Call ${contact.displayName}",
-                                    modifier = Modifier.size(14.dp),
+                                    modifier = Modifier.size(15.dp),
                                     colorFilter = ColorFilter.tint(Color.White)
                                 )
                             }
@@ -447,11 +447,11 @@ fun KeypadTabContent(
             }
         }
 
-        // Clean iOS-style Number Readout directly above keypad (zero bulky yellow pills)
+        // Clean One Dialer Number Readout above keypad
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
+                .height(58.dp)
                 .padding(bottom = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -460,23 +460,23 @@ fun KeypadTabContent(
                 Text(
                     text = dialDigits,
                     fontSize = when {
-                        dialDigits.length > 15 -> 23.sp
-                        dialDigits.length > 11 -> 28.sp
-                        else -> 33.sp
+                        dialDigits.length > 15 -> 24.sp
+                        dialDigits.length > 11 -> 29.sp
+                        else -> 34.sp
                     },
-                    fontWeight = FontWeight.Normal,
-                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    color = GlassPalette.TextWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
-                    letterSpacing = 1.sp
+                    letterSpacing = 0.5.sp
                 )
                 if (exactContact != null) {
                     Text(
                         text = exactContact.displayName,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
-                        color = GlassPalette.AccentEmerald,
+                        color = GlassPalette.PhoneGreen,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -484,14 +484,14 @@ fun KeypadTabContent(
             }
         }
 
-        // Locked-geometry iOS-proportioned Dialpad Grid (never moves or compresses)
+        // ColorOS 17 / One Dialer Pill Key Grid (frosted milky keys + single lit Call button)
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             keyRows.forEach { row ->
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     row.forEach { digit ->
@@ -508,13 +508,15 @@ fun KeypadTabContent(
                 }
             }
 
-            // Symmetric Bottom Row: [+ Save Contact]  [Call]  [Backspace]
+            // Symmetric Bottom Row: [+ Save Contact]  [Lit Green Call Pill]  [Backspace]
             Row(
-                horizontalArrangement = Arrangement.spacedBy(22.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier.size(74.dp),
+                    modifier = Modifier
+                        .width(88.dp)
+                        .height(62.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (dialDigits.isNotEmpty() && exactContact == null) {
@@ -523,19 +525,18 @@ fun KeypadTabContent(
                                 .size(54.dp)
                                 .bouncyGlowClick(
                                     pressScale = 0.89f,
-                                    glowColor = GlassPalette.AccentGold,
+                                    glowColor = Color.White,
                                     shape = CircleShape,
                                     onClick = { onSaveNewContact(dialDigits) }
                                 )
-                                .background(Color.White.copy(alpha = 0.12f), CircleShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                                .callFrostSurface(CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.ic_add),
                                 contentDescription = "Save Contact",
-                                modifier = Modifier.size(22.dp),
-                                colorFilter = ColorFilter.tint(Color.White)
+                                modifier = Modifier.size(21.dp),
+                                colorFilter = ColorFilter.tint(GlassPalette.TextWhite)
                             )
                         }
                     }
@@ -543,47 +544,43 @@ fun KeypadTabContent(
 
                 val canCall = dialDigits.isNotBlank()
                 Box(
-                    modifier = Modifier.size(74.dp),
+                    modifier = Modifier
+                        .width(88.dp)
+                        .height(62.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(68.dp)
+                            .width(88.dp)
+                            .height(58.dp)
                             .bouncyGlowClick(
                                 enabled = canCall,
                                 pressScale = 0.89f,
-                                glowColor = GlassPalette.AccentEmerald,
-                                glowAlphaMax = 0.54f,
-                                shape = CircleShape,
+                                glowColor = GlassPalette.CallGreen,
+                                glowAlphaMax = 0.45f,
+                                shape = RoundedCornerShape(999.dp),
                                 onClick = { onCallClick(dialDigits) }
                             )
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        GlassPalette.AccentEmeraldDeep.copy(alpha = if (canCall) 0.94f else 0.32f),
-                                        Color(0xFF16A34A).copy(alpha = if (canCall) 0.74f else 0.20f)
-                                    )
-                                ),
-                                CircleShape
-                            )
-                            .border(
-                                width = 1.4.dp,
-                                color = Color.White.copy(alpha = if (canCall) 0.75f else 0.22f),
-                                shape = CircleShape
+                            .litSolidCallSurface(
+                                baseColor = GlassPalette.CallGreen,
+                                shape = RoundedCornerShape(999.dp),
+                                enabled = canCall
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_call_answer),
                             contentDescription = "Call",
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(26.dp),
                             colorFilter = ColorFilter.tint(Color.White)
                         )
                     }
                 }
 
                 Box(
-                    modifier = Modifier.size(74.dp),
+                    modifier = Modifier
+                        .width(88.dp)
+                        .height(62.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
@@ -592,17 +589,12 @@ fun KeypadTabContent(
                             .bouncyGlowCombinedClick(
                                 enabled = dialDigits.isNotEmpty(),
                                 pressScale = 0.89f,
-                                glowColor = GlassPalette.AccentGoldSoft,
+                                glowColor = Color.White,
                                 shape = CircleShape,
                                 onClick = onBackspace,
                                 onLongClick = onClearAll
                             )
-                            .background(Color.White.copy(alpha = if (dialDigits.isNotEmpty()) 0.14f else 0.05f), CircleShape)
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = if (dialDigits.isNotEmpty()) 0.35f else 0.12f),
-                                shape = CircleShape
-                            ),
+                            .callFrostSurface(CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
@@ -610,7 +602,7 @@ fun KeypadTabContent(
                             contentDescription = "Backspace",
                             modifier = Modifier.size(20.dp),
                             colorFilter = ColorFilter.tint(
-                                Color.White.copy(alpha = if (dialDigits.isNotEmpty()) 0.92f else 0.30f)
+                                GlassPalette.TextWhite.copy(alpha = if (dialDigits.isNotEmpty()) 0.92f else 0.32f)
                             )
                         )
                     }
@@ -626,26 +618,27 @@ private fun DialerKeyOrb(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?
 ) {
+    val pillShape = RoundedCornerShape(999.dp)
     Box(
         modifier = Modifier
-            .size(74.dp)
+            .width(88.dp)
+            .height(62.dp)
             .bouncyGlowCombinedClick(
-                pressScale = 0.89f,
-                glowColor = GlassPalette.AccentGold,
-                glowAlphaMax = 0.50f,
-                shape = CircleShape,
+                pressScale = 0.90f,
+                glowColor = Color.White,
+                glowAlphaMax = 0.34f,
+                shape = pillShape,
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .background(Color(0x26FFFFFF), CircleShape)
-            .border(1.dp, Color(0x48FFFFFF), CircleShape),
+            .callFrostSurface(pillShape),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = digit.toString(),
-            fontSize = 30.sp,
+            fontSize = 29.sp,
             fontWeight = FontWeight.Normal,
-            color = Color.White
+            color = GlassPalette.TextWhite
         )
     }
 }
@@ -663,9 +656,9 @@ private fun CallHistoryRow(
     val haptic = LocalHapticFeedback.current
     val title = entry.cachedName ?: entry.number
     val typeColor = when (entry.type) {
-        CallHistoryType.MISSED, CallHistoryType.REJECTED, CallHistoryType.BLOCKED -> GlassPalette.AccentCoral
-        CallHistoryType.OUTGOING -> GlassPalette.AccentEmerald
-        else -> GlassPalette.AccentGold
+        CallHistoryType.MISSED, CallHistoryType.REJECTED, CallHistoryType.BLOCKED -> GlassPalette.DeclineRed
+        CallHistoryType.OUTGOING -> GlassPalette.PhoneGreen
+        else -> GlassPalette.SectionMist
     }
     val typeIcon = when (entry.type) {
         CallHistoryType.OUTGOING -> R.drawable.ic_call_outgoing
@@ -731,9 +724,9 @@ private fun CallHistoryRow(
             ) {
                 Text(
                     text = title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (entry.type == CallHistoryType.MISSED) Color(0xFFFCA5A5) else Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (entry.type == CallHistoryType.MISSED) GlassPalette.DeclineRed else GlassPalette.TextWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -742,15 +735,15 @@ private fun CallHistoryRow(
                     val hasAudio = matchedNote.recordingFilePath.isNotBlank()
                     Box(
                         modifier = Modifier
-                            .background(GlassPalette.AccentAmber.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
-                            .border(0.7.dp, GlassPalette.AccentGold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .background(GlassPalette.CallGreen.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+                            .border(0.7.dp, GlassPalette.PhoneGreen.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
                     ) {
                         Text(
                             text = if (hasAudio) "AI • Audio" else "AI Chat",
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = GlassPalette.AccentGoldSoft,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF86EFAC),
                             maxLines = 1,
                         )
                     }
@@ -759,8 +752,8 @@ private fun CallHistoryRow(
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                fontSize = 12.sp,
-                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 13.sp,
+                color = GlassPalette.TextAsh,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -770,30 +763,30 @@ private fun CallHistoryRow(
 
         Text(
             text = timeLabel,
-            fontSize = 11.sp,
-            color = Color.White.copy(alpha = 0.55f),
+            fontSize = 11.5.sp,
+            color = GlassPalette.TextAsh,
             maxLines = 1
         )
 
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(8.dp))
 
         Box(
             modifier = Modifier
-                .size(30.dp)
+                .size(32.dp)
                 .bouncyGlowClick(
                     pressScale = 0.88f,
-                    glowColor = GlassPalette.AccentEmerald,
+                    glowColor = GlassPalette.CallGreen,
                     shape = CircleShape,
                     onClick = onCall
                 )
-                .background(GlassPalette.AccentEmerald.copy(alpha = 0.16f), CircleShape),
+                .background(GlassPalette.CallGreen.copy(alpha = 0.18f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Image(
                 painter = painterResource(id = R.drawable.ic_call_answer),
                 contentDescription = "Call",
                 modifier = Modifier.size(15.dp),
-                colorFilter = ColorFilter.tint(GlassPalette.AccentEmerald)
+                colorFilter = ColorFilter.tint(GlassPalette.PhoneGreen)
             )
         }
 
@@ -801,21 +794,21 @@ private fun CallHistoryRow(
 
         Box(
             modifier = Modifier
-                .size(30.dp)
+                .size(32.dp)
                 .bouncyGlowClick(
                     pressScale = 0.88f,
-                    glowColor = GlassPalette.AccentGold,
+                    glowColor = Color.White,
                     shape = CircleShape,
                     onClick = onOpenProfile
                 )
-                .background(Color.White.copy(alpha = 0.10f), CircleShape),
+                .background(GlassPalette.CharcoalPill, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Image(
                 painter = painterResource(id = R.drawable.ic_info),
                 contentDescription = "Details",
-                modifier = Modifier.size(17.dp),
-                colorFilter = ColorFilter.tint(GlassPalette.AccentGold)
+                modifier = Modifier.size(16.dp),
+                colorFilter = ColorFilter.tint(GlassPalette.SectionMist)
             )
         }
     }
@@ -863,8 +856,8 @@ private fun ContactRow(
             modifier = Modifier
                 .size(42.dp)
                 .clip(CircleShape)
-                .background(GlassPalette.AccentAmber.copy(alpha = 0.22f))
-                .border(1.dp, GlassPalette.AccentGold.copy(alpha = 0.45f), CircleShape),
+                .background(GlassPalette.CharcoalPill)
+                .border(0.8.dp, Color(0x28FFFFFF), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (photoBitmap != null) {
@@ -877,8 +870,8 @@ private fun ContactRow(
             } else {
                 Text(
                     text = initials,
-                    color = GlassPalette.AccentGoldSoft,
-                    fontWeight = FontWeight.Bold,
+                    color = GlassPalette.TextWhite,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp
                 )
             }
@@ -889,9 +882,9 @@ private fun ContactRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = contact.displayName,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = GlassPalette.TextWhite,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -902,8 +895,8 @@ private fun ContactRow(
                 } else {
                     contact.phoneNumber
                 },
-                fontSize = 12.sp,
-                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 13.sp,
+                color = GlassPalette.TextAsh,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -916,12 +909,11 @@ private fun ContactRow(
                 .size(36.dp)
                 .bouncyGlowClick(
                     pressScale = 0.88f,
-                    glowColor = GlassPalette.AccentEmerald,
+                    glowColor = GlassPalette.CallGreen,
                     shape = CircleShape,
                     onClick = onCall
                 )
-                .background(GlassPalette.AccentEmeraldDeep.copy(alpha = 0.25f), CircleShape)
-                .border(0.9.dp, GlassPalette.AccentEmeraldDeep.copy(alpha = 0.60f), CircleShape),
+                .litSolidCallSurface(GlassPalette.CallGreen, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Image(
@@ -943,16 +935,14 @@ private fun LiquidSearchField(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(999.dp))
-            .background(Color.White.copy(alpha = 0.11f))
-            .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 16.dp, vertical = 11.dp)
+            .smokeGlassSurface(RoundedCornerShape(34.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         if (value.isEmpty()) {
             Text(
                 text = placeholder,
-                color = Color.White.copy(alpha = 0.48f),
-                fontSize = 14.sp,
+                color = GlassPalette.TextAsh,
+                fontSize = 15.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -962,11 +952,11 @@ private fun LiquidSearchField(
             onValueChange = onValueChange,
             singleLine = true,
             textStyle = TextStyle(
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium
+                color = GlassPalette.TextWhite,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Normal
             ),
-            cursorBrush = SolidColor(GlassPalette.AccentGold),
+            cursorBrush = SolidColor(GlassPalette.CallGreen),
             modifier = Modifier.fillMaxWidth()
         )
     }
@@ -978,26 +968,26 @@ private fun FilterChipGlass(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val bg = if (selected) GlassPalette.AccentAmber.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f)
-    val borderColor = if (selected) GlassPalette.AccentGold else Color.White.copy(alpha = 0.22f)
+    val bg = if (selected) GlassPalette.CharcoalPillActive else GlassPalette.SmokeGlass
+    val borderColor = if (selected) Color(0x3EFFFFFF) else Color(0x1CFFFFFF)
     val shape = RoundedCornerShape(999.dp)
     Box(
         modifier = Modifier
             .bouncyGlowClick(
                 pressScale = 0.92f,
-                glowColor = GlassPalette.AccentGold,
+                glowColor = Color.White,
                 shape = shape,
                 onClick = onClick
             )
             .background(bg, shape)
-            .border(1.dp, borderColor, shape)
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .border(0.9.dp, borderColor, shape)
+            .padding(horizontal = 16.dp, vertical = 7.dp)
     ) {
         Text(
             text = text,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) GlassPalette.TextWhite else GlassPalette.SectionMist
         )
     }
 }

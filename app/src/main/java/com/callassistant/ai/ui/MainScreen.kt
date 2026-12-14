@@ -61,27 +61,13 @@ import com.callassistant.voicecore.GeminiRotationSnapshot
 import com.callassistant.ai.ui.theme.GlassPalette
 import com.callassistant.ai.ui.theme.LiquidGlassBackdrop
 import com.callassistant.ai.ui.theme.bouncyGlowClick
+import com.callassistant.ai.ui.theme.smokeGlassSurface
 
 private val BottomFadeScrim = Brush.verticalGradient(
     colors = listOf(
         Color.Transparent,
-        Color(0xD80A080D),
-        Color(0xF50A080D)
-    )
-)
-
-private val PillDockBrush = Brush.verticalGradient(
-    colors = listOf(
-        Color(0xEE1D1626),
-        Color(0xF6110D17)
-    )
-)
-
-private val PillDockBorder = Brush.linearGradient(
-    colors = listOf(
-        Color(0x88FFFFFF),
-        Color(0x22FFFFFF),
-        Color(0x55FBBF24)
+        Color(0xCC000000),
+        Color(0xFA000000)
     )
 )
 
@@ -422,15 +408,16 @@ private fun DialerTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineMedium,
+            fontSize = 32.sp,
             fontWeight = FontWeight.Bold,
-            color = Color.White
+            letterSpacing = (-0.5).sp,
+            color = GlassPalette.TextWhite
         )
 
         Box(
@@ -438,28 +425,18 @@ private fun DialerTopBar(
                 .size(42.dp)
                 .bouncyGlowClick(
                     pressScale = 0.89f,
-                    glowColor = GlassPalette.AccentGold,
+                    glowColor = Color.White,
                     shape = CircleShape,
                     onClick = onOpenSettings
                 )
-                .background(Color.White.copy(alpha = 0.14f), CircleShape)
-                .border(
-                    width = 1.dp,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.55f),
-                            Color.White.copy(alpha = 0.15f)
-                        )
-                    ),
-                    shape = CircleShape
-                ),
+                .smokeGlassSurface(CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Image(
                 painter = painterResource(id = R.drawable.ic_settings),
                 contentDescription = "Settings",
-                modifier = Modifier.size(21.dp),
-                colorFilter = ColorFilter.tint(Color.White)
+                modifier = Modifier.size(20.dp),
+                colorFilter = ColorFilter.tint(GlassPalette.TextWhite)
             )
             if (needsSetupAttention) {
                 Box(
@@ -468,7 +445,7 @@ private fun DialerTopBar(
                         .padding(8.dp)
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFFBBF24))
+                        .background(GlassPalette.AlertCoral)
                 )
             }
         }
@@ -483,33 +460,25 @@ private fun LiquidGlassBottomNavBar(
     modifier: Modifier = Modifier
 ) {
     val pillShape = RoundedCornerShape(999.dp)
-    val indicatorBrush = Brush.verticalGradient(
-        colors = listOf(
-            GlassPalette.AccentAmber.copy(alpha = 0.42f),
-            GlassPalette.AccentCopper.copy(alpha = 0.28f)
-        )
-    )
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .clip(pillShape)
-            .background(brush = PillDockBrush, shape = pillShape)
-            .border(width = 1.1.dp, brush = PillDockBorder, shape = pillShape)
-            .padding(horizontal = 8.dp, vertical = 7.dp)
+            .smokeGlassSurface(pillShape)
+            .padding(5.dp)
     ) {
         val tabWidth = maxWidth / 3f
         val indicatorOffsetX = tabWidth * pageProgress
 
-        // Fluid sliding pill indicator driven continuously by pager offset
+        // One Dialer Frosted Night Glass active charcoal pill (#404040)
         Box(
             modifier = Modifier
                 .offset(x = indicatorOffsetX)
                 .width(tabWidth)
-                .height(60.dp)
+                .height(50.dp)
                 .clip(pillShape)
-                .background(indicatorBrush, pillShape)
-                .border(0.9.dp, GlassPalette.AccentGold.copy(alpha = 0.48f), pillShape)
+                .background(GlassPalette.CharcoalPillActive, pillShape)
+                .border(0.7.dp, Color(0x2EFFFFFF), pillShape)
         )
 
         Row(
@@ -554,7 +523,7 @@ private fun BottomNavTabItem(
 
     Box(
         modifier = modifier
-            .height(60.dp)
+            .height(50.dp)
             .clip(itemShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -566,17 +535,17 @@ private fun BottomNavTabItem(
             Image(
                 painter = painterResource(id = iconRes),
                 contentDescription = label,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(20.dp),
                 colorFilter = ColorFilter.tint(
-                    if (selected) GlassPalette.AccentGoldSoft else Color.White.copy(alpha = 0.68f)
+                    if (selected) Color.White else GlassPalette.SectionMist
                 )
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = label,
                 fontSize = 11.5.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
+                color = if (selected) Color.White else GlassPalette.SectionMist,
                 maxLines = 1,
                 softWrap = false
             )

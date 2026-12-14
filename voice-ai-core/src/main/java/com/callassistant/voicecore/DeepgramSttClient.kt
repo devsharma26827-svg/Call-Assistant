@@ -3,27 +3,169 @@ package com.callassistant.voicecore
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 
 /**
- * Pure JVM/Android Deepgram Nova-3 Multi-Language (Hinglish/Hindi/English) REST STT client.
- * Sends recorded 16kHz PCM WAV audio directly from our ROLE_DIALER process so external
- * SpeechRecognizer UID restrictions on Android 15 never silence caller speech capture.
+ * Pure JVM/Android Deepgram Nova-3 Multi-Language (Hinglish/Hindi/English) client
+ * supporting both low-latency real-time WebSocket streaming and REST WAV fallback.
  */
 class DeepgramSttClient(
     private val timeoutSeconds: Long = 10L,
     private val transport: ((apiKey: String, wavBytes: ByteArray) -> String?)? = null,
 ) {
     private val client = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(4, 3, TimeUnit.MINUTES))
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
         .writeTimeout(timeoutSeconds, TimeUnit.SECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
         .build()
+
+    /**
+     * Real-time Deepgram Nova-3 WebSocket stream that receives 16kHz mono PCM16 frames
+     * during caller speech so final transcript resolves in ~200-400ms after VAD hangover.
+     */
+    inner class LiveStream internal constructor(apiKey: String) {
+        private val lock = Any()
+        private val finalSegments = mutableListOf<String>()
+        private var latestInterim: String = ""
+        private val isOpen = AtomicBoolean(false)
+        private val failed = AtomicBoolean(false)
+        private val finalizeRequested = AtomicBoolean(false)
+        private val openLatch = CountDownLatch(1)
+        private val finalLatch = CountDownLatch(1)
+        private val pendingAudio = ArrayDeque<ByteArray>(32)
+
+        private val webSocket: WebSocket = client.newWebSocket(
+            Request.Builder()
+                .url(
+                    "wss://api.deepgram.com/v1/listen" +
+                        "?model=nova-3&language=multi&smart_format=true" +
+                        "&encoding=linear16&sample_rate=16000&channels=1&interim_results=true",
+                )
+                .addHeader("Authorization", "Token ${apiKey.trim()}")
+                .build(),
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    isOpen.set(true)
+                    openLatch.countDown()
+                    synchronized(lock) {
+                        while (pendingAudio.isNotEmpty() && !failed.get()) {
+                            val chunk = pendingAudio.removeFirst()
+                            webSocket.send(chunk.toByteString())
+                        }
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val parsed = runCatching { JSONObject(text) }.getOrNull() ?: return
+                    val type = parsed.optString("type")
+                    if (type == "Results") {
+                        val transcript = parsed.optJSONObject("channel")
+                            ?.optJSONArray("alternatives")
+                            ?.optJSONObject(0)
+                            ?.optString("transcript")
+                            ?.trim()
+                            .orEmpty()
+                        val isFinal = parsed.optBoolean("is_final", false)
+                        val fromFinalize = parsed.optBoolean("from_finalize", false)
+                        synchronized(lock) {
+                            if (isFinal) {
+                                if (transcript.isNotEmpty()) {
+                                    finalSegments.add(transcript)
+                                }
+                                latestInterim = ""
+                            } else if (transcript.isNotEmpty()) {
+                                latestInterim = transcript
+                            }
+                        }
+                        if (finalizeRequested.get() && (fromFinalize || isFinal)) {
+                            finalLatch.countDown()
+                        }
+                    } else if (type == "Metadata" && finalizeRequested.get()) {
+                        finalLatch.countDown()
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    failed.set(true)
+                    openLatch.countDown()
+                    finalLatch.countDown()
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    finalLatch.countDown()
+                }
+            },
+        )
+
+        fun sendPcmChunk(pcmBytes: ByteArray) {
+            if (pcmBytes.isEmpty() || failed.get() || finalizeRequested.get()) return
+            if (isOpen.get()) {
+                webSocket.send(pcmBytes.toByteString())
+            } else {
+                synchronized(lock) {
+                    if (isOpen.get()) {
+                        webSocket.send(pcmBytes.toByteString())
+                    } else if (pendingAudio.size < 64) {
+                        pendingAudio.addLast(pcmBytes)
+                    }
+                }
+            }
+        }
+
+        fun finalizeAndGetTranscript(timeoutMs: Long = 1600L): String? {
+            if (failed.get()) {
+                close()
+                return null
+            }
+            if (!isOpen.get()) {
+                runCatching { openLatch.await(450L, TimeUnit.MILLISECONDS) }
+            }
+            if (!isOpen.get() || failed.get()) {
+                close()
+                return null
+            }
+            finalizeRequested.set(true)
+            runCatching {
+                webSocket.send("""{"type":"Finalize"}""")
+            }
+            runCatching { finalLatch.await(timeoutMs, TimeUnit.MILLISECONDS) }
+            val result = synchronized(lock) {
+                val combined = finalSegments.joinToString(" ").trim()
+                combined.ifBlank { latestInterim.trim() }
+            }
+            close()
+            return result.takeIf { it.isNotBlank() }
+        }
+
+        fun close() {
+            failed.set(true)
+            runCatching {
+                webSocket.send("""{"type":"CloseStream"}""")
+                webSocket.close(1000, "done")
+            }
+        }
+    }
+
+    fun openLiveStream(apiKey: String): LiveStream? {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty() || transport != null) return null
+        return runCatching { LiveStream(cleanKey) }.getOrNull()
+    }
 
     fun transcribePcm16kMono(apiKey: String, pcmBytes: ByteArray): String? {
         if (apiKey.isBlank() || pcmBytes.size < 3200) return null

@@ -208,4 +208,41 @@ class LlmRouterTest {
         val noWsConfig = wsOnlyConfig.copy(voipBridgeWsUrl = "")
         assertEquals(AiAudioMode.PRIVATE_EARPIECE, noWsConfig.effectiveAudioMode())
     }
+
+    @Test
+    fun `default config waits for caller first and replies politely across Hello, Kaun, and purpose`() {
+        val defaultCfg = AssistantConfig()
+        assertEquals(false, defaultCfg.speakGreetingOnAutoPickup)
+
+        val router = LlmRouter()
+        val offlineCfg = defaultCfg.copy(preferredProvider = LlmProviderPreference.OFFLINE, ownerName = "Dev Sir")
+
+        val helloReply = router.generateReply("Caller", "Hello", emptyList(), offlineCfg)
+        assertEquals("Hello, haan ji?", helloReply.text)
+        assertTrue(!helloReply.text.contains("busy", ignoreCase = true))
+
+        val whoReply = router.generateReply(
+            callerName = "Caller",
+            callerText = "Kaun baat kar raha hai?",
+            history = listOf(LlmTurn("Caller", "Hello"), LlmTurn("AI", helloReply.text)),
+            config = offlineCfg,
+        )
+        assertTrue(whoReply.text.contains("Dev Sir", ignoreCase = true))
+        assertTrue(whoReply.text.contains("assistant", ignoreCase = true))
+        assertTrue(!whoReply.text.startsWith("Nahi", ignoreCase = true))
+
+        val purposeReply = router.generateReply(
+            callerName = "Caller",
+            callerText = "College assignment submit ke baare mein baat karni hai",
+            history = listOf(
+                LlmTurn("Caller", "Hello"),
+                LlmTurn("AI", helloReply.text),
+                LlmTurn("Caller", "Kaun baat kar raha hai?"),
+                LlmTurn("AI", whoReply.text),
+            ),
+            config = offlineCfg,
+        )
+        assertTrue(purposeReply.text.contains("free honge", ignoreCase = true))
+        assertTrue(purposeReply.text.contains("message", ignoreCase = true))
+    }
 }

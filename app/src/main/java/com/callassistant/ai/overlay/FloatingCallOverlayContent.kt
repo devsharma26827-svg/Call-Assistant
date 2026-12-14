@@ -90,17 +90,17 @@ fun FloatingCallOverlayContent(
     val overlayBg = remember {
         Brush.verticalGradient(
             colors = listOf(
-                Color(0xF6140F1C),
-                Color(0xFA0A070F)
+                Color(0xF01C1C1E),
+                Color(0xF6121214)
             )
         )
     }
     val overlayBorder = remember {
-        Brush.linearGradient(
+        Brush.verticalGradient(
             colors = listOf(
-                Color(0x66FFFFFF),
-                Color(0x1CFFFFFF),
-                Color(0x55FBBF24)
+                Color(0x4AFFFFFF),
+                Color(0x16FFFFFF),
+                Color(0x2EFFFFFF)
             )
         )
     }
@@ -144,11 +144,11 @@ fun FloatingCallOverlayContent(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(if (isAi) GlassPalette.AccentGold else GlassPalette.AccentEmerald)
+                        .background(if (isAi) GlassPalette.PhoneGreen else GlassPalette.SectionMist)
                 )
                 Text(
                     text = state.callerTitle,
-                    color = Color.White,
+                    color = GlassPalette.TextWhite,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -159,15 +159,15 @@ fun FloatingCallOverlayContent(
                     modifier = Modifier
                         .clip(pillShape)
                         .background(
-                            if (isAi) GlassPalette.AccentGold.copy(alpha = 0.22f)
-                            else GlassPalette.AccentEmerald.copy(alpha = 0.22f)
+                            if (isAi) GlassPalette.CallGreen.copy(alpha = 0.24f)
+                            else GlassPalette.CharcoalPillActive
                         )
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = state.autoPickupCountdownSec?.let { "${it}s" }
                             ?: if (isAi) "AI Live" else "You",
-                        color = if (isAi) GlassPalette.AccentGoldSoft else GlassPalette.AccentEmerald,
+                        color = if (isAi) Color(0xFF86EFAC) else GlassPalette.TextWhite,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -249,48 +249,69 @@ fun FloatingCallOverlayContent(
                     }
                 }
 
-                // Live Text Stream Pane (Asymmetric Bubbles)
-                val listState = rememberLazyListState()
-                LaunchedEffect(state.transcriptLines.size) {
-                    if (state.transcriptLines.isNotEmpty()) {
-                        listState.animateScrollToItem(state.transcriptLines.lastIndex)
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(142.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0x8807050A))
-                        .border(0.75.dp, Color(0x22FFFFFF), RoundedCornerShape(18.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                ) {
-                    LazyColumn(
-                        state = listState,
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                        contentPadding = PaddingValues(vertical = 2.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(state.transcriptLines, key = { it.id }) { msg ->
-                            RefinedTranscriptBubble(msg)
-                        }
-                    }
-                }
-
-                // Clean Whisper Text Composer (preset chips appear only while typing)
-                RefinedWhisperComposer(
+                // Shared Live Transcript, Whisper Composer, and Handover Toggle
+                LiveAiTranscriptAndControlsPanel(
+                    state = state,
+                    transcriptBoxHeightDp = 142,
+                    onToggleHandover = onToggleHandover,
                     onSendWhisper = onSendWhisper,
-                    onFocusChanged = onWhisperFocusChanged
-                )
-
-                // Sleek Morphing Handover Pill
-                RefinedHandoverPill(
-                    isAiActive = isAi,
-                    onToggle = onToggleHandover
+                    onWhisperFocusChanged = onWhisperFocusChanged
                 )
             }
         }
+    }
+}
+
+@Composable
+fun LiveAiTranscriptAndControlsPanel(
+    state: CallOverlayState,
+    transcriptBoxHeightDp: Int = 156,
+    onToggleHandover: () -> Unit,
+    onSendWhisper: (String) -> Unit,
+    onWhisperFocusChanged: (Boolean) -> Unit = {},
+) {
+    val isAi = state.handoverMode == HandoverMode.AI_HANDLING
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.transcriptLines.size) {
+        if (state.transcriptLines.isNotEmpty()) {
+            listState.animateScrollToItem(state.transcriptLines.lastIndex)
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(transcriptBoxHeightDp.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0x99000000))
+                .border(0.75.dp, Color(0x20FFFFFF), RoundedCornerShape(18.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            LazyColumn(
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+                contentPadding = PaddingValues(vertical = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(state.transcriptLines, key = { it.id }) { msg ->
+                    RefinedTranscriptBubble(msg)
+                }
+            }
+        }
+
+        RefinedWhisperComposer(
+            onSendWhisper = onSendWhisper,
+            onFocusChanged = onWhisperFocusChanged
+        )
+
+        RefinedHandoverPill(
+            isAiActive = isAi,
+            onToggle = onToggleHandover
+        )
     }
 }
 
@@ -332,15 +353,15 @@ private fun RefinedWhisperComposer(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x26FBBF24))
-                            .border(0.75.dp, GlassPalette.AccentGold.copy(alpha = 0.42f), RoundedCornerShape(999.dp))
+                            .background(GlassPalette.CharcoalPill)
+                            .border(0.75.dp, Color(0x28FFFFFF), RoundedCornerShape(999.dp))
                             .clickable { submitWhisper(preset) }
                             .padding(horizontal = 6.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = preset,
-                            color = GlassPalette.AccentGoldSoft,
+                            color = GlassPalette.TextWhite,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -356,10 +377,10 @@ private fun RefinedWhisperComposer(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(pillShape)
-                .background(Color(0x9907050A))
+                .background(Color(0xAA0A0A0C))
                 .border(
                     width = 0.9.dp,
-                    color = if (isInputFocused) GlassPalette.AccentGold.copy(alpha = 0.85f) else Color(0x28FFFFFF),
+                    color = if (isInputFocused) Color(0x66FFFFFF) else Color(0x24FFFFFF),
                     shape = pillShape
                 )
                 .clickable {
@@ -377,7 +398,7 @@ private fun RefinedWhisperComposer(
                 if (whisperText.isEmpty()) {
                     Text(
                         text = "Type message for AI to ask...",
-                        color = Color.White.copy(alpha = 0.45f),
+                        color = GlassPalette.TextAsh,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -388,11 +409,11 @@ private fun RefinedWhisperComposer(
                     onValueChange = { whisperText = it },
                     singleLine = true,
                     textStyle = TextStyle(
-                        color = Color.White,
+                        color = GlassPalette.TextWhite,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Normal
                     ),
-                    cursorBrush = SolidColor(GlassPalette.AccentGold),
+                    cursorBrush = SolidColor(GlassPalette.PhoneGreen),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { submitWhisper(whisperText) }),
                     modifier = Modifier
@@ -410,7 +431,7 @@ private fun RefinedWhisperComposer(
                     .size(30.dp)
                     .clip(CircleShape)
                     .background(
-                        if (whisperText.isNotBlank()) GlassPalette.AccentGold else Color.White.copy(alpha = 0.12f)
+                        if (whisperText.isNotBlank()) GlassPalette.CallGreen else GlassPalette.CharcoalPill
                     )
                     .clickable(enabled = whisperText.isNotBlank()) {
                         submitWhisper(whisperText)
@@ -418,7 +439,7 @@ private fun RefinedWhisperComposer(
                 contentAlignment = Alignment.Center
             ) {
                 VectorSendArrowIcon(
-                    tint = if (whisperText.isNotBlank()) Color.Black else Color.White.copy(alpha = 0.55f)
+                    tint = if (whisperText.isNotBlank()) Color.White else GlassPalette.TextAsh
                 )
             }
         }
@@ -430,24 +451,16 @@ private fun RefinedHandoverPill(
     isAiActive: Boolean,
     onToggle: () -> Unit
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "refined_toggle_press"
-    )
-
     val accentColor by animateColorAsState(
-        targetValue = if (isAiActive) GlassPalette.AccentEmerald else GlassPalette.AccentGold,
+        targetValue = if (isAiActive) GlassPalette.PhoneGreen else Color.White,
         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "refined_toggle_accent"
     )
     val bgBrush = remember(isAiActive) {
         if (isAiActive) {
-            Brush.horizontalGradient(listOf(Color(0x3010B981), Color(0x1C34D399)))
+            Brush.horizontalGradient(listOf(Color(0xCC24B232), Color(0xBB169422)))
         } else {
-            Brush.horizontalGradient(listOf(Color(0x32F59E0B), Color(0x1DFBBF24)))
+            Brush.horizontalGradient(listOf(GlassPalette.CharcoalPillActive, GlassPalette.CharcoalPill))
         }
     }
     val pillShape = RoundedCornerShape(999.dp)
@@ -459,12 +472,12 @@ private fun RefinedHandoverPill(
             .bouncyGlowClick(
                 pressScale = 0.95f,
                 glowColor = accentColor,
-                glowAlphaMax = 0.42f,
+                glowAlphaMax = 0.36f,
                 shape = pillShape,
                 onClick = onToggle
             )
             .background(bgBrush, pillShape)
-            .border(1.dp, accentColor.copy(alpha = 0.68f), pillShape)
+            .border(0.9.dp, Color(0x40FFFFFF), pillShape)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -478,7 +491,7 @@ private fun RefinedHandoverPill(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(accentColor)
+                    .background(if (isAiActive) Color.White else GlassPalette.PhoneGreen)
             )
             AnimatedContent(
                 targetState = isAiActive,
@@ -497,7 +510,7 @@ private fun RefinedHandoverPill(
                     )
                     Text(
                         text = if (aiOn) "Unmute your mic & talk directly" else "Let AI handle & log silently",
-                        color = accentColor.copy(alpha = 0.92f),
+                        color = Color.White.copy(alpha = 0.78f),
                         fontSize = 10.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -510,7 +523,7 @@ private fun RefinedHandoverPill(
             modifier = Modifier
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(accentColor.copy(alpha = 0.25f)),
+                .background(Color.White.copy(alpha = 0.20f)),
             contentAlignment = Alignment.Center
         ) {
             Image(
@@ -558,19 +571,19 @@ private fun RefinedTranscriptBubble(msg: TranscriptMessage) {
                     modifier = Modifier
                         .widthIn(max = 250.dp)
                         .clip(RoundedCornerShape(14.dp, 4.dp, 14.dp, 14.dp))
-                        .background(GlassPalette.AccentAmber.copy(alpha = 0.20f))
-                        .border(0.7.dp, GlassPalette.AccentGold.copy(alpha = 0.38f), RoundedCornerShape(14.dp, 4.dp, 14.dp, 14.dp))
+                        .background(GlassPalette.CallGreen.copy(alpha = 0.22f))
+                        .border(0.7.dp, GlassPalette.PhoneGreen.copy(alpha = 0.42f), RoundedCornerShape(14.dp, 4.dp, 14.dp, 14.dp))
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = "AI",
-                        color = GlassPalette.AccentGoldSoft,
+                        color = Color(0xFF86EFAC),
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = msg.text,
-                        color = Color.White,
+                        color = GlassPalette.TextWhite,
                         fontSize = 11.5.sp,
                         lineHeight = 15.sp
                     )

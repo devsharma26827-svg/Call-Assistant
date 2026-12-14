@@ -81,6 +81,10 @@ class CallAssistantApp : Application() {
             llmRouter = llmRouter,
             kokoroTtsClient = kokoroTtsClient,
             shizukuAudioManager = shizukuCallAudioManager,
+            geminiTtsClient = com.callassistant.voicecore.GeminiTtsClient(
+                rotator = GeminiKeyRotator(cooldownMillis = 8_000L),
+                cooldownMillis = 8_000L,
+            ),
         )
         createNotificationChannels()
     }

@@ -27,6 +27,7 @@ data class CallOverlayState(
     val isOverlayActive: Boolean = false,
     val isExpanded: Boolean = true,
     val isPreviewMode: Boolean = false,
+    val isCallActivityInForeground: Boolean = false,
     val callerTitle: String = "Unknown",
     val callerNumber: String = "",
     val callStatusLabel: String = "Incoming Call",
@@ -53,10 +54,12 @@ object CallOverlayStateHolder {
             "Call detected ($callerTitle). Ready for live AI handover controls."
         }
 
+        val currentFg = _state.value.isCallActivityInForeground
         _state.value = CallOverlayState(
             isOverlayActive = true,
             isExpanded = true,
             isPreviewMode = isPreviewMode,
+            isCallActivityInForeground = currentFg,
             callerTitle = callerTitle,
             callerNumber = callerNumber,
             callStatusLabel = callStatusLabel,
@@ -140,12 +143,19 @@ object CallOverlayStateHolder {
         )
     }
 
+    fun setCallActivityForeground(inForeground: Boolean) {
+        val current = _state.value
+        if (current.isCallActivityInForeground != inForeground) {
+            _state.value = current.copy(isCallActivityInForeground = inForeground)
+        }
+    }
+
     fun toggleExpanded() {
         val current = _state.value
         _state.value = current.copy(isExpanded = !current.isExpanded)
     }
 
     fun endSession() {
-        _state.value = CallOverlayState(isOverlayActive = false)
+        _state.value = CallOverlayState(isOverlayActive = false, isCallActivityInForeground = false)
     }
 }

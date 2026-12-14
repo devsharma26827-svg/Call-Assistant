@@ -1,10 +1,11 @@
 package com.callassistant.voicecore
 
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,6 +26,14 @@ class MultiKeyGeminiClient(
     private val timeoutMs: Int = 8000,
     private val transport: ((apiKey: String, payloadJson: String) -> GeminiHttpOutcome)? = null,
 ) {
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(4, 3, TimeUnit.MINUTES))
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .writeTimeout(4, TimeUnit.SECONDS)
+            .build()
+    }
     fun generateContent(
         apiKeys: List<String>,
         prompt: String,
@@ -85,32 +94,25 @@ class MultiKeyGeminiClient(
     private fun executeRequest(apiKey: String, payloadJson: String): GeminiHttpOutcome {
         transport?.let { return it.invoke(apiKey, payloadJson) }
 
-        var conn: HttpURLConnection? = null
         return runCatching {
-            val endpoint =
-                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
-            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")
+                .addHeader("x-goog-api-key", apiKey)
+                .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                GeminiHttpOutcome(
+                    statusCode = resp.code,
+                    body = resp.body?.string(),
+                )
             }
-            OutputStreamWriter(conn!!.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write(payloadJson)
-                writer.flush()
-            }
-            val code = conn!!.responseCode
-            val stream = if (code in 200..299) conn!!.inputStream else conn!!.errorStream
-            val text = stream?.let { s ->
-                BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() }
-            }
-            GeminiHttpOutcome(statusCode = code, body = text)
         }.getOrElse {
             GeminiHttpOutcome(statusCode = -1, body = null)
-        }.also {
-            conn?.disconnect()
         }
+    }
+
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=UTF-8".toMediaType()
     }
 
     private fun extractTextFromGeminiJson(raw: String): String? = runCatching {

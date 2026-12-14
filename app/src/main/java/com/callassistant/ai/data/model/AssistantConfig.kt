@@ -57,7 +57,7 @@ data class AssistantConfig(
     val livekitUrl: String = "",
     val kokoroTtsUrl: String = "",
     val geminiVoiceName: String = "Aoede",
-    val speakGreetingOnAutoPickup: Boolean = true,
+    val speakGreetingOnAutoPickup: Boolean = false,
     val aiAudioMode: AiAudioMode = AiAudioMode.SHIZUKU_TELEPHONY,
     val muteAiOnOwnerPhone: Boolean = true,
     val voipBridgeWsUrl: String = "",

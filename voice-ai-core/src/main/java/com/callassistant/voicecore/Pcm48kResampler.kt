@@ -20,6 +20,21 @@ object Pcm48kResampler {
         val frameCount = samples.size / channels
         if (frameCount <= 0) return ByteArray(0)
 
+        // Fast integer path for 24kHz mono (Gemini TTS + Edge Neural) -> 48kHz stereo
+        if (sampleRate == 24000 && channels == 1) {
+            val outFrames = frameCount * 2
+            val out = ByteArray(outFrames * 4)
+            val fadeSamples = if (applyFadeEdges) min(240, outFrames / 4) else 0
+            for (f in 0 until frameCount) {
+                val s0 = samples[f].toInt()
+                val s1 = if (f + 1 < frameCount) samples[f + 1].toInt() else s0
+                val mid = (s0 + s1) shr 1
+                writeStereoPair(out, f * 2, outFrames, fadeSamples, s0)
+                writeStereoPair(out, f * 2 + 1, outFrames, fadeSamples, mid)
+            }
+            return out
+        }
+
         val mono = FloatArray(frameCount)
         if (channels == 1) {
             for (i in 0 until frameCount) mono[i] = samples[i].toFloat()
@@ -56,5 +71,30 @@ object Pcm48kResampler {
             bb.putShort(s)
         }
         return out
+    }
+
+    private fun writeStereoPair(
+        out: ByteArray,
+        outFrameIdx: Int,
+        totalOutFrames: Int,
+        fadeSamples: Int,
+        sampleInt: Int,
+    ) {
+        val scaled = if (fadeSamples > 0) {
+            when {
+                outFrameIdx < fadeSamples -> (sampleInt * outFrameIdx) / fadeSamples
+                outFrameIdx >= totalOutFrames - fadeSamples -> (sampleInt * (totalOutFrames - 1 - outFrameIdx)) / fadeSamples
+                else -> sampleInt
+            }
+        } else {
+            sampleInt
+        }.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+        val lo = (scaled and 0xFF).toByte()
+        val hi = ((scaled ushr 8) and 0xFF).toByte()
+        val base = outFrameIdx * 4
+        out[base] = lo
+        out[base + 1] = hi
+        out[base + 2] = lo
+        out[base + 3] = hi
     }
 }

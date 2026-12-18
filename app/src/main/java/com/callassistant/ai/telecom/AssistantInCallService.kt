@@ -26,6 +26,8 @@ import com.callassistant.ai.R
 import com.callassistant.ai.data.model.AiAudioMode
 import com.callassistant.ai.overlay.CallOverlayStateHolder
 import com.callassistant.ai.overlay.TranscriptSpeaker
+import java.util.Collections
+import java.util.IdentityHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,61 +69,60 @@ class AssistantInCallService : InCallService() {
     private val autoPickupHandler = Handler(Looper.getMainLooper())
     private var autoPickupCountdownRunnable: Runnable? = null
     private var autoPickupRemainingSec: Int? = null
+    private var autoPickupTargetCall: Call? = null
     private var autoPickedUpThisCall: Boolean = false
+    private val trackedCalls = Collections.newSetFromMap(IdentityHashMap<Call, Boolean>())
+    private val callConnectedAt = IdentityHashMap<Call, Long>()
+    private val autoPickedCalls = Collections.newSetFromMap(IdentityHashMap<Call, Boolean>())
 
     private val callCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
             super.onStateChanged(call, state)
             val number = call.details?.handle?.schemeSpecificPart ?: "Unknown"
-            Log.i(TAG, "Call state changed: number=$number state=${stateName(state)}")
+            Log.i(TAG, "Call state changed: number=$number state=${stateName(state)} totalTracked=${trackedCalls.size}")
 
             if (state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING) {
-                cancelAutoPickupTimer()
-                val durationSeconds = connectedTimestampMillis?.let { startedAt ->
-                    ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(1L)
-                }
-                (application as? CallAssistantApp)?.voiceAssistantEngine
-                    ?.finishSessionAndSaveNote(explicitDurationSeconds = durationSeconds)
-                cancelIncomingCallNotification()
-                CallOverlayStateHolder.endSession()
-                if (currentCall === call) {
-                    resetSessionState()
-                    currentCall = null
-                    _activeCallUiState.value = null
-                }
+                handleCallEnded(call)
             } else {
-                if (state != Call.STATE_RINGING) {
+                if (state != Call.STATE_RINGING && autoPickupTargetCall === call) {
                     cancelAutoPickupTimer()
                 }
                 val (name, phone) = resolveCallerInfo(call)
-                val isNewActiveConnection = state == Call.STATE_ACTIVE && connectedTimestampMillis == null
+                val isNewActiveConnection = state == Call.STATE_ACTIVE && !callConnectedAt.containsKey(call)
                 if (isNewActiveConnection) {
-                    connectedTimestampMillis = System.currentTimeMillis()
+                    val now = System.currentTimeMillis()
+                    callConnectedAt[call] = now
+                    connectedTimestampMillis = now
                     CallOverlayStateHolder.appendTranscript(
                         TranscriptSpeaker.SYSTEM,
                         "Call connected."
                     )
                 }
                 syncLiveAudioState()
-                publishState(call, state)
+                refreshDisplayCall()
+                val displayCall = currentCall ?: call
+                val displayState = displayCall.details?.state ?: state
+                val (dispName, dispPhone) = resolveCallerInfo(displayCall)
                 CallOverlayStateHolder.updateCallStatus(
-                    callStatusLabel = when (state) {
+                    callStatusLabel = when (displayState) {
                         Call.STATE_ACTIVE -> "Connected"
                         Call.STATE_HOLDING -> "On Hold"
                         Call.STATE_RINGING -> "Incoming Call"
-                        else -> stateName(state)
+                        else -> stateName(displayState)
                     },
-                    callerTitle = name ?: phone
+                    callerTitle = dispName ?: dispPhone
                 )
                 if (isNewActiveConnection) {
+                    val wasAutoPicked = autoPickedCalls.contains(call)
+                    autoPickedUpThisCall = wasAutoPicked
                     val app = application as? CallAssistantApp
                     val voiceEngine = app?.voiceAssistantEngine
                     voiceEngine?.onCallConnected(
                         callerName = name ?: phone,
                         phoneNumber = phone,
-                        wasAutoPickedUp = autoPickedUpThisCall
+                        wasAutoPickedUp = wasAutoPicked
                     )
-                    if (autoPickedUpThisCall) {
+                    if (wasAutoPicked) {
                         val effectiveMode = app?.assistantConfigRepository?.current()?.effectiveAudioMode()
                             ?: AiAudioMode.PRIVATE_EARPIECE
                         CallOverlayStateHolder.handoverToAi()
@@ -129,9 +130,9 @@ class AssistantInCallService : InCallService() {
                         voiceEngine?.startAiVoiceHandling(speakGreeting = true)
                     }
                 }
-                if (state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING) {
+                if (displayState == Call.STATE_ACTIVE || displayState == Call.STATE_HOLDING) {
                     postSilentStatusNotification(
-                        display = if (name != null) "$name ($phone)" else phone,
+                        display = if (dispName != null) "$dispName ($dispPhone)" else dispPhone,
                         isRinging = false
                     )
                 }
@@ -166,36 +167,50 @@ class AssistantInCallService : InCallService() {
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
-        resetSessionState()
-        currentCall = call
-        connectedTimestampMillis = if (call.details?.state == Call.STATE_ACTIVE) {
-            System.currentTimeMillis()
-        } else {
-            null
-        }
+        trackedCalls.add(call)
         call.registerCallback(callCallback)
+
+        val state = call.details?.state ?: Call.STATE_NEW
+        val hasOngoingOther = CallWaitingPolicy.hasOngoingCallExcluding(
+            excludedCallKey = System.identityHashCode(call),
+            trackedCalls = buildTrackedSnapshots(),
+        )
+        if (!hasOngoingOther) {
+            resetSessionState()
+        }
+        if (state == Call.STATE_ACTIVE && !callConnectedAt.containsKey(call)) {
+            val now = System.currentTimeMillis()
+            callConnectedAt[call] = now
+            connectedTimestampMillis = now
+        }
 
         syncLiveAudioState()
 
         val number = call.details?.handle?.schemeSpecificPart ?: "Unknown"
-        val state = call.details?.state ?: Call.STATE_NEW
-        Log.i(TAG, "onCallAdded: number=$number state=${stateName(state)}")
+        Log.i(TAG, "onCallAdded: number=$number state=${stateName(state)} hasOngoingOther=$hasOngoingOther totalCalls=${trackedCalls.size}")
 
         val (name, phone) = resolveCallerInfo(call)
         val display = if (name != null) "$name ($phone)" else phone
-        publishState(call, state)
+        refreshDisplayCall()
 
-        CallOverlayStateHolder.startCallSession(
-            callerTitle = name ?: phone,
-            callerNumber = phone,
-            callStatusLabel = when (state) {
-                Call.STATE_RINGING -> "Incoming Call"
-                Call.STATE_DIALING, Call.STATE_CONNECTING -> "Calling..."
-                Call.STATE_ACTIVE -> "Connected"
-                else -> stateName(state)
-            },
-            isPreviewMode = false
-        )
+        if (!hasOngoingOther) {
+            CallOverlayStateHolder.startCallSession(
+                callerTitle = name ?: phone,
+                callerNumber = phone,
+                callStatusLabel = when (state) {
+                    Call.STATE_RINGING -> "Incoming Call"
+                    Call.STATE_DIALING, Call.STATE_CONNECTING -> "Calling..."
+                    Call.STATE_ACTIVE -> "Connected"
+                    else -> stateName(state)
+                },
+                isPreviewMode = false
+            )
+        } else if (state == Call.STATE_RINGING) {
+            CallOverlayStateHolder.appendTranscript(
+                TranscriptSpeaker.SYSTEM,
+                "Call waiting: $display (auto-pickup paused — active call preserved)."
+            )
+        }
 
         val launched = launchCallScreen()
         if (state == Call.STATE_RINGING) {
@@ -204,10 +219,17 @@ class AssistantInCallService : InCallService() {
             } else {
                 postFallbackRingingNotification(display)
             }
-            (application as? CallAssistantApp)?.voiceAssistantEngine?.prewarmTts()
-            armAllCallerAutoPickup(call, display)
+            if (!hasOngoingOther) {
+                (application as? CallAssistantApp)?.voiceAssistantEngine?.prewarmForIncomingCall()
+                armAllCallerAutoPickup(call, display)
+            } else {
+                Log.i(TAG, "[CALL_WAITING] Skipping auto-pickup for $display because another call is already active/held.")
+            }
         } else if (state == Call.STATE_DIALING || state == Call.STATE_CONNECTING || state == Call.STATE_ACTIVE) {
             postSilentStatusNotification(display, isRinging = false)
+            if (!hasOngoingOther && (state == Call.STATE_DIALING || state == Call.STATE_CONNECTING)) {
+                (application as? CallAssistantApp)?.voiceAssistantEngine?.prewarmForIncomingCall()
+            }
             if (state == Call.STATE_ACTIVE) {
                 (application as? CallAssistantApp)?.voiceAssistantEngine?.onCallConnected(
                     callerName = name ?: phone,
@@ -221,21 +243,9 @@ class AssistantInCallService : InCallService() {
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
         call.unregisterCallback(callCallback)
-        cancelAutoPickupTimer()
-        val durationSeconds = connectedTimestampMillis?.let { startedAt ->
-            ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(1L)
-        }
-        (application as? CallAssistantApp)?.voiceAssistantEngine
-            ?.finishSessionAndSaveNote(explicitDurationSeconds = durationSeconds)
-        cancelIncomingCallNotification()
-        CallOverlayStateHolder.endSession()
-        if (currentCall === call) {
-            resetSessionState()
-            currentCall = null
-            _activeCallUiState.value = null
-        }
+        handleCallEnded(call)
         val number = call.details?.handle?.schemeSpecificPart ?: "Unknown"
-        Log.i(TAG, "onCallRemoved: number=$number")
+        Log.i(TAG, "onCallRemoved: number=$number remaining=${trackedCalls.size}")
     }
 
     override fun onMuteStateChanged(isMuted: Boolean) {
@@ -294,6 +304,60 @@ class AssistantInCallService : InCallService() {
         }
     }
 
+    private fun handleCallEnded(call: Call) {
+        if (!trackedCalls.remove(call)) {
+            if (trackedCalls.isEmpty() && currentCall == null) return
+        }
+        if (autoPickupTargetCall === call) {
+            cancelAutoPickupTimer()
+        }
+        val startedForThisCall = callConnectedAt.remove(call)
+        autoPickedCalls.remove(call)
+
+        val snapshots = buildTrackedSnapshots()
+        val plan = CallWaitingPolicy.computeRemovalPlan(
+            removedCallKey = System.identityHashCode(call),
+            trackedCalls = snapshots,
+        )
+
+        if (!plan.shouldEndSession) {
+            val resumeCall = plan.callKeyToAutoResume?.let { findTrackedCallByKey(it) }
+            if (resumeCall != null && resumeCall.details?.state == Call.STATE_HOLDING) {
+                Log.i(TAG, "[CALL_WAIT_AUTO_RESUME] Automatically resuming previously held call after ended call")
+                runCatching { resumeCall.unhold() }
+            }
+            val nextCall = plan.nextDisplayCallKey?.let { findTrackedCallByKey(it) } ?: resumeCall
+            currentCall = nextCall
+            connectedTimestampMillis = nextCall?.let { callConnectedAt[it] }
+            autoPickedUpThisCall = nextCall?.let { autoPickedCalls.contains(it) } ?: false
+            if (nextCall != null) {
+                val nextState = if (nextCall === resumeCall) Call.STATE_ACTIVE else (nextCall.details?.state ?: Call.STATE_ACTIVE)
+                val (nName, nPhone) = resolveCallerInfo(nextCall)
+                CallOverlayStateHolder.updateCallStatus(
+                    callStatusLabel = if (nextState == Call.STATE_HOLDING) "On Hold" else "Connected",
+                    callerTitle = nName ?: nPhone
+                )
+                publishState(nextCall, nextState)
+                postSilentStatusNotification(
+                    display = if (nName != null) "$nName ($nPhone)" else nPhone,
+                    isRinging = nextState == Call.STATE_RINGING
+                )
+            }
+            return
+        }
+
+        val durationSeconds = (startedForThisCall ?: connectedTimestampMillis)?.let { startedAt ->
+            ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(1L)
+        }
+        (application as? CallAssistantApp)?.voiceAssistantEngine
+            ?.finishSessionAndSaveNote(explicitDurationSeconds = durationSeconds)
+        cancelIncomingCallNotification()
+        CallOverlayStateHolder.endSession()
+        resetSessionState()
+        currentCall = null
+        _activeCallUiState.value = null
+    }
+
     private fun resetSessionState() {
         cancelAutoPickupTimer()
         connectedTimestampMillis = null
@@ -306,6 +370,11 @@ class AssistantInCallService : InCallService() {
 
     private fun armAllCallerAutoPickup(call: Call, display: String) {
         cancelAutoPickupTimer()
+        val callKey = System.identityHashCode(call)
+        if (!CallWaitingPolicy.shouldArmAutoPickup(callKey, buildTrackedSnapshots())) {
+            Log.i(TAG, "[CALL_WAITING] Auto-pickup blocked for $display because another live call exists.")
+            return
+        }
         val config = (application as? CallAssistantApp)?.assistantConfigRepository?.current() ?: return
         if (!config.autoPickupEnabled) return
 
@@ -325,21 +394,25 @@ class AssistantInCallService : InCallService() {
 
         val totalSeconds = config.normalizedDelaySeconds()
         autoPickupRemainingSec = totalSeconds
+        autoPickupTargetCall = call
         updateCountdownUi(totalSeconds)
         Log.i(TAG, "[AUTO_PICKUP_TIMER] Armed ${totalSeconds}s all-caller auto-pickup for $display")
 
         val tick = object : Runnable {
             override fun run() {
-                val activeCall = currentCall
-                if (activeCall !== call || activeCall.details?.state != Call.STATE_RINGING) {
+                if (call.details?.state != Call.STATE_RINGING ||
+                    !CallWaitingPolicy.shouldArmAutoPickup(callKey, buildTrackedSnapshots())
+                ) {
                     cancelAutoPickupTimer()
                     return
                 }
                 val currentSec = autoPickupRemainingSec ?: 0
                 if (currentSec <= 1) {
                     autoPickupRemainingSec = null
+                    autoPickupTargetCall = null
                     updateCountdownUi(null)
                     autoPickedUpThisCall = true
+                    autoPickedCalls.add(call)
                     Log.i(TAG, "[AUTO_PICKUP_TRIGGER] ${totalSeconds}s elapsed with no user pickup -> answering & handing over to AI")
                     CallOverlayStateHolder.appendTranscript(
                         TranscriptSpeaker.SYSTEM,
@@ -362,7 +435,42 @@ class AssistantInCallService : InCallService() {
         autoPickupCountdownRunnable?.let { autoPickupHandler.removeCallbacks(it) }
         autoPickupCountdownRunnable = null
         autoPickupRemainingSec = null
+        autoPickupTargetCall = null
         updateCountdownUi(null)
+    }
+
+    private fun refreshDisplayCall() {
+        val selectedKey = CallWaitingPolicy.selectDisplayCallKey(buildTrackedSnapshots())
+        val selected = selectedKey?.let { findTrackedCallByKey(it) } ?: trackedCalls.lastOrNull()
+        currentCall = selected
+        if (selected != null) {
+            connectedTimestampMillis = callConnectedAt[selected]
+            publishState(selected, selected.details?.state ?: Call.STATE_NEW)
+        }
+    }
+
+    private fun buildTrackedSnapshots(): List<ManagedCallSnapshot> {
+        return trackedCalls.map { c ->
+            ManagedCallSnapshot(
+                key = System.identityHashCode(c),
+                state = mapToManagedState(c.details?.state ?: Call.STATE_NEW),
+            )
+        }
+    }
+
+    private fun findTrackedCallByKey(key: Int): Call? =
+        trackedCalls.firstOrNull { System.identityHashCode(it) == key }
+
+    private fun mapToManagedState(state: Int): ManagedCallState = when (state) {
+        Call.STATE_NEW -> ManagedCallState.NEW
+        Call.STATE_RINGING -> ManagedCallState.RINGING
+        Call.STATE_DIALING -> ManagedCallState.DIALING
+        Call.STATE_CONNECTING -> ManagedCallState.CONNECTING
+        Call.STATE_ACTIVE -> ManagedCallState.ACTIVE
+        Call.STATE_HOLDING -> ManagedCallState.HOLDING
+        Call.STATE_DISCONNECTING -> ManagedCallState.DISCONNECTING
+        Call.STATE_DISCONNECTED -> ManagedCallState.DISCONNECTED
+        else -> ManagedCallState.OTHER
     }
 
     private fun updateCountdownUi(seconds: Int?) {
@@ -600,9 +708,27 @@ class AssistantInCallService : InCallService() {
         val activeCallUiState: StateFlow<ActiveCallUiState?> = _activeCallUiState.asStateFlow()
 
         fun answerCurrentCall() {
-            activeServiceInstance?.cancelAutoPickupTimer()
-            activeServiceInstance?.autoPickedUpThisCall = false
-            currentCall?.answer(VideoProfile.STATE_AUDIO_ONLY)
+            val service = activeServiceInstance
+            val targetCall = service?.trackedCalls?.lastOrNull { it.details?.state == Call.STATE_RINGING }
+                ?: currentCall
+                ?: return
+            service?.cancelAutoPickupTimer()
+            service?.autoPickedUpThisCall = false
+            service?.autoPickedCalls?.remove(targetCall)
+
+            if (service != null) {
+                val plan = CallWaitingPolicy.computeAnswerPlan(
+                    targetRingingKey = System.identityHashCode(targetCall),
+                    trackedCalls = service.buildTrackedSnapshots(),
+                )
+                val callToHold = plan.callKeyToHold?.let { service.findTrackedCallByKey(it) }
+                if (callToHold != null) {
+                    Log.i(TAG, "[CALL_WAIT_HOLD] Putting existing active call on hold before answering waiting call")
+                    runCatching { callToHold.hold() }
+                    (service.application as? CallAssistantApp)?.voiceAssistantEngine?.pauseForHumanTakeover()
+                }
+            }
+            targetCall.answer(VideoProfile.STATE_AUDIO_ONLY)
         }
 
         fun hasActiveCall(): Boolean = currentCall != null
@@ -670,8 +796,11 @@ class AssistantInCallService : InCallService() {
         }
 
         fun rejectOrDisconnectCurrentCall() {
-            activeServiceInstance?.cancelAutoPickupTimer()
+            val service = activeServiceInstance
             val call = currentCall ?: return
+            if (service?.autoPickupTargetCall === call) {
+                service.cancelAutoPickupTimer()
+            }
             if (call.details?.state == Call.STATE_RINGING) {
                 call.reject(false, null)
             } else {

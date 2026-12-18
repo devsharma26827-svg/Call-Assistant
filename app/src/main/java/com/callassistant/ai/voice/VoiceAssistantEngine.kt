@@ -38,6 +38,8 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +93,11 @@ class VoiceAssistantEngine(
     @Volatile private var cachedGreetingText: String? = null
     @Volatile private var cachedGreetingVoice: String? = null
     @Volatile private var cachedGreetingPcm48k: ByteArray? = null
+    private val microPhraseRamCache = ConcurrentHashMap<String, ByteArray>()
+    private val activeTurnGen = AtomicInteger(0)
+    @Volatile private var prewarmStartedAtMs: Long = 0L
+    @Volatile private var notifiedDailyTtsLimit: Boolean = false
+    @Volatile private var kokoroHealthy: Boolean = false
     @Volatile private var kokoroSkipUntilMs: Long = 0L
     @Volatile private var localMediaTrack: AudioTrack? = null
     private var localSpeakJob: Job? = null
@@ -135,6 +142,28 @@ class VoiceAssistantEngine(
         },
     )
 
+    fun prewarmForIncomingCall() {
+        val now = System.currentTimeMillis()
+        if (now - prewarmStartedAtMs < 2500L) {
+            prewarmTts()
+            return
+        }
+        prewarmStartedAtMs = now
+        val config = configRepository.current()
+        mainHandler.post { ensureTtsInitialized() }
+        ioScope.launch {
+            shizukuAudioManager?.prewarmBridge(config.deepgramApiKey)
+            llmRouter.prewarmConnections(config)
+            edgeNeuralTtsClient.prewarmConnection()
+            if (shouldUseGeminiTts(config)) {
+                geminiTtsClient.prewarmConnection(config.activeGeminiKeys())
+            } else if (kokoroTtsClient.isConfigured(config.kokoroTtsUrl)) {
+                kokoroHealthy = kokoroTtsClient.checkHealth(config.kokoroTtsUrl)
+            }
+        }
+        prewarmNaturalGreetingAsync()
+    }
+
     fun prewarmTts() {
         mainHandler.post { ensureTtsInitialized() }
         prewarmNaturalGreetingAsync()
@@ -144,9 +173,18 @@ class VoiceAssistantEngine(
         cachedGreetingText = null
         cachedGreetingVoice = null
         cachedGreetingPcm48k = null
+        microPhraseRamCache.clear()
         geminiTtsClient.resetCooldowns()
         prewarmNaturalGreetingAsync()
     }
+
+    private fun microCacheKey(voice: String, phrase: String): String = "$voice|${phrase.trim()}"
+
+    private fun relevantPhrase(owner: String): String =
+        "Ji zaroor, main abhi Boss se aapki call connect karne ki koshish kar rahi hoon."
+
+    private fun irrelevantDeclinePhrase(owner: String): String =
+        "Maaf kijiye, abhi Boss call par nahi aa paaye hain — maine aapka sandesh achhe se note kar liya hai, woh aapko jaldi hi call back kar lenge."
 
     private fun greetingDiskCacheFile(voice: String, greeting: String): File {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -168,39 +206,63 @@ class VoiceAssistantEngine(
     private fun prewarmNaturalGreetingAsync() {
         val config = configRepository.current()
         val greeting = prewarmTargetPhrase(config)
+        val owner = config.normalizedOwnerName()
         val voice = config.geminiVoiceName.trim().ifEmpty { "Aoede" }
-        if (greeting.isEmpty()) return
-        if (cachedGreetingText == greeting &&
-            cachedGreetingVoice == voice &&
-            cachedGreetingPcm48k?.isNotEmpty() == true
-        ) return
+        val edgeStaticPhrases = listOf(
+            REACTIVE_HELLO_PHRASE,
+            relevantPhrase(owner),
+            irrelevantDeclinePhrase(owner),
+        ).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
         ioScope.launch {
-            val diskFile = greetingDiskCacheFile(voice, greeting)
-            if (diskFile.exists() && diskFile.length() > 4096L) {
-                val diskBytes = runCatching { diskFile.readBytes() }.getOrNull()
+            val geminiGreetingKey = microCacheKey(voice, greeting)
+            if (greeting.isNotEmpty() && !microPhraseRamCache.containsKey(geminiGreetingKey)) {
+                val diskFile = greetingDiskCacheFile(voice, greeting)
+                val diskBytes = if (diskFile.exists() && diskFile.length() > 4096L) {
+                    runCatching { diskFile.readBytes() }.getOrNull()
+                } else {
+                    null
+                }
                 if (diskBytes != null && diskBytes.isNotEmpty()) {
+                    microPhraseRamCache[geminiGreetingKey] = diskBytes
                     cachedGreetingText = greeting
                     cachedGreetingVoice = voice
                     cachedGreetingPcm48k = diskBytes
-                    CallDiagLogger.log(TAG, "[TTS_DISK_CACHE_OK] voice=$voice greetingPcmBytes=${diskBytes.size}")
-                    return@launch
+                } else {
+                    val primaryPcm = synthesizePrimaryGeminiOrKokoroPcm48k(greeting, config)
+                    if (primaryPcm != null && primaryPcm.isNotEmpty()) {
+                        microPhraseRamCache[geminiGreetingKey] = primaryPcm
+                        cachedGreetingText = greeting
+                        cachedGreetingVoice = voice
+                        cachedGreetingPcm48k = primaryPcm
+                        runCatching { diskFile.writeBytes(primaryPcm) }
+                        CallDiagLogger.log(
+                            TAG,
+                            "[TTS_PREWARM_OK] phraseLen=${greeting.length} voice=${geminiTtsClient.lastVoiceUsed ?: voice} pcmBytes=${primaryPcm.size}",
+                        )
+                    }
                 }
             }
-            val primaryPcm = synthesizePrimaryGeminiOrKokoroPcm48k(greeting, config)
-            if (primaryPcm != null && primaryPcm.isNotEmpty()) {
-                cachedGreetingText = greeting
-                cachedGreetingVoice = voice
-                cachedGreetingPcm48k = primaryPcm
-                runCatching { diskFile.writeBytes(primaryPcm) }
-                CallDiagLogger.log(
-                    TAG,
-                    "[TTS_PREWARM_OK] voice=${geminiTtsClient.lastVoiceUsed ?: voice} model=${geminiTtsClient.lastModelUsed ?: "kokoro"} greetingPcmBytes=${primaryPcm.size}",
-                )
-            } else {
-                CallDiagLogger.log(
-                    TAG,
-                    "[TTS_PREWARM_SKIP] voice=$voice reason=${geminiTtsClient.lastError ?: "primary_unavailable"} (cache kept clean)",
-                )
+
+            for (phrase in edgeStaticPhrases) {
+                val ramKey = microCacheKey(voice, phrase)
+                if (microPhraseRamCache.containsKey(ramKey)) continue
+                val diskFile = greetingDiskCacheFile("edge_$voice", phrase)
+                val diskBytes = if (diskFile.exists() && diskFile.length() > 4096L) {
+                    runCatching { diskFile.readBytes() }.getOrNull()
+                } else {
+                    null
+                }
+                if (diskBytes != null && diskBytes.isNotEmpty()) {
+                    microPhraseRamCache[ramKey] = diskBytes
+                    continue
+                }
+                val edgeMp3 = runCatching { edgeNeuralTtsClient.synthesizeMp3(phrase) }.getOrNull()
+                val edgePcm = edgeMp3?.let { AndroidAudioDecoder.decodeAudioBytesTo48kStereoPcm(it) }
+                if (edgePcm != null && edgePcm.isNotEmpty()) {
+                    microPhraseRamCache[ramKey] = edgePcm
+                    runCatching { diskFile.writeBytes(edgePcm) }
+                }
             }
         }
     }
@@ -225,15 +287,14 @@ class VoiceAssistantEngine(
             forceSpeakerFallbackForSession = false
             useLegacyRecognizerForSession = false
             useShizukuForSession = false
+            notifiedDailyTtsLimit = false
             lastProviderUsed = configRepository.current().preferredProvider.label
             conversationTurns.clear()
             transcriptLines.clear()
             whisperInstructions.clear()
             Log.i(TAG, "[VOICE_SESSION_OPEN] caller=$activeCallerName autoPickedUp=$wasAutoPickedUp")
         }
-        geminiTtsClient.resetCooldowns()
-        mainHandler.post { ensureTtsInitialized() }
-        prewarmNaturalGreetingAsync()
+        prewarmForIncomingCall()
     }
 
     fun startAiVoiceHandling(speakGreeting: Boolean = true) {
@@ -255,6 +316,7 @@ class VoiceAssistantEngine(
         if (!CallOverlayStateHolder.state.value.isPreviewMode &&
             effectiveAudio == AiAudioMode.SHIZUKU_TELEPHONY
         ) {
+            // Minimal 80ms settle for Telecom audio mode change when bridge/WS was prewarmed during ring
             mainHandler.postDelayed({
                 if (!isAiHandling || !isSessionOpen) return@postDelayed
                 val manager = shizukuAudioManager
@@ -267,7 +329,7 @@ class VoiceAssistantEngine(
                     return@postDelayed
                 }
                 ioScope.launch {
-                    val ok = manager.startTelephonySession()
+                    val ok = manager.startTelephonySession(config.deepgramApiKey)
                     useShizukuForSession = ok
                     if (!ok) {
                         CallOverlayStateHolder.appendTranscript(
@@ -294,7 +356,7 @@ class VoiceAssistantEngine(
                         }
                     }
                 }
-            }, 480L)
+            }, 80L)
             return
         }
 
@@ -394,6 +456,7 @@ class VoiceAssistantEngine(
     }
 
     fun pauseForHumanTakeover() {
+        activeTurnGen.incrementAndGet()
         pendingSpeechDoneCallback = null
         isAiHandling = false
         isAiSpeaking = false
@@ -421,7 +484,7 @@ class VoiceAssistantEngine(
             )
         }
         val owner = configRepository.current().normalizedOwnerName()
-        val connectPhrase = "Ok ji, main $owner se aapki call connect karne ki koshish kar rahi hoon."
+        val connectPhrase = relevantPhrase(owner)
         replyJob?.cancel()
         CallOverlayStateHolder.appendTranscript(
             TranscriptSpeaker.SYSTEM,
@@ -456,8 +519,7 @@ class VoiceAssistantEngine(
             )
         }
         val owner = configRepository.current().normalizedOwnerName()
-        val declinePhrase =
-            "Maafi chahti hoon, abhi $owner se connect nahi ho pa raha hai — maine aapka kaam note kar liya hai, $owner aapko jaldi se jaldi reach out kar lenge."
+        val declinePhrase = irrelevantDeclinePhrase(owner)
         replyJob?.cancel()
         CallOverlayStateHolder.appendTranscript(
             TranscriptSpeaker.SYSTEM,
@@ -502,6 +564,16 @@ class VoiceAssistantEngine(
         val historySnapshot = synchronized(this) { conversationTurns.toList() }
         val config = configRepository.current()
         replyJob?.cancel()
+        if (useShizukuForSession && !CallOverlayStateHolder.state.value.isPreviewMode) {
+            streamLlmReplyAndSpeakViaShizuku(
+                callerName = activeCallerName,
+                callerText = "$WHISPER_PREFIX $clean",
+                history = historySnapshot,
+                config = config,
+                allowCushion = false,
+            )
+            return
+        }
         replyJob = ioScope.launch {
             val reply = llmRouter.generateWhisperPromptReply(
                 callerName = activeCallerName,
@@ -558,6 +630,7 @@ class VoiceAssistantEngine(
             isAiSpeaking = false
         }
 
+        activeTurnGen.incrementAndGet()
         replyJob?.cancel()
         localSpeakJob?.cancel()
         runCatching {
@@ -647,6 +720,16 @@ class VoiceAssistantEngine(
         val historySnapshot = synchronized(this) { conversationTurns.toList() }
 
         replyJob?.cancel()
+        if (speakReply && useShizukuForSession && !CallOverlayStateHolder.state.value.isPreviewMode) {
+            streamLlmReplyAndSpeakViaShizuku(
+                callerName = activeCallerName,
+                callerText = clean,
+                history = historySnapshot,
+                config = config,
+                allowCushion = true,
+            )
+            return
+        }
         replyJob = ioScope.launch {
             val reply = llmRouter.generateReply(
                 callerName = activeCallerName,
@@ -667,6 +750,160 @@ class VoiceAssistantEngine(
                     transcriptLines.add("AI: ${reply.text}")
                 }
                 CallOverlayStateHolder.appendTranscript(TranscriptSpeaker.AI, reply.text)
+            }
+        }
+    }
+
+    private fun streamLlmReplyAndSpeakViaShizuku(
+        callerName: String,
+        callerText: String,
+        history: List<LlmTurn>,
+        config: AssistantConfig,
+        allowCushion: Boolean,
+    ) {
+        val manager = shizukuAudioManager ?: return
+        val myTurnGen = activeTurnGen.incrementAndGet()
+        stopListeningSafely()
+        isAiSpeaking = true
+
+        replyJob = ioScope.launch {
+            val turnStartMs = System.currentTimeMillis()
+            val selectedVoice = config.geminiVoiceName.trim().ifEmpty { "Aoede" }
+            val playbackChannel = Channel<ByteArray>(Channel.UNLIMITED)
+            val clauseChannel = Channel<String>(Channel.UNLIMITED)
+            val firstRealAudioSent = AtomicBoolean(false)
+            val bufferedFallbackClauses = mutableListOf<String>()
+
+            manager.playStreamingPcm48kToTelephony(
+                chunkChannel = playbackChannel,
+                onTxPcmSlice = { slice -> callAudioRecorder.writeAiPcm48kStereo(slice) },
+            ) { playedOk ->
+                if (activeTurnGen.get() != myTurnGen || !isAiHandling || !isSessionOpen) {
+                    isAiSpeaking = false
+                    return@playStreamingPcm48kToTelephony
+                }
+                if (playedOk) {
+                    isAiSpeaking = false
+                    val hadCb = pendingSpeechDoneCallback != null
+                    fireAndClearSpeechDone()
+                    if (!hadCb) {
+                        mainHandler.postDelayed({
+                            if (activeTurnGen.get() == myTurnGen) startListeningSafely()
+                        }, 40L)
+                    }
+                } else if (bufferedFallbackClauses.isNotEmpty()) {
+                    ioScope.launch {
+                        if (activeTurnGen.get() != myTurnGen || !isAiHandling || !isSessionOpen) return@launch
+                        val combined = bufferedFallbackClauses.joinToString(" ").trim()
+                        val fallbackPcm = synthesizeFallbackNaturalPcm48k(combined, config)
+                        if (fallbackPcm == null || fallbackPcm.isEmpty() || activeTurnGen.get() != myTurnGen || !isAiHandling || !isSessionOpen) {
+                            isAiSpeaking = false
+                            val hadCb = pendingSpeechDoneCallback != null
+                            fireAndClearSpeechDone()
+                            if (!hadCb && activeTurnGen.get() == myTurnGen && isAiHandling && isSessionOpen) {
+                                mainHandler.postDelayed({ startListeningSafely() }, 120L)
+                            }
+                            return@launch
+                        }
+                        manager.playPcm48kToTelephony(
+                            pcm48k = fallbackPcm,
+                            onTxPcmSlice = { slice -> callAudioRecorder.writeAiPcm48kStereo(slice) },
+                        ) {
+                            if (activeTurnGen.get() != myTurnGen) return@playPcm48kToTelephony
+                            isAiSpeaking = false
+                            val hadCb = pendingSpeechDoneCallback != null
+                            fireAndClearSpeechDone()
+                            if (!hadCb && isAiHandling && isSessionOpen) {
+                                mainHandler.postDelayed({ startListeningSafely() }, 50L)
+                            }
+                        }
+                    }
+                } else {
+                    isAiSpeaking = false
+                    fireAndClearSpeechDone()
+                }
+            }
+
+            val llmJob = launch {
+                val reply = llmRouter.generateReplyStreaming(
+                    callerName = callerName,
+                    callerText = callerText,
+                    history = history,
+                    config = config,
+                    onClauseReady = { clause ->
+                        val trimmed = clause.trim()
+                        if (trimmed.isNotEmpty() && activeTurnGen.get() == myTurnGen && isAiHandling && isSessionOpen) {
+                            clauseChannel.trySend(trimmed)
+                        }
+                    },
+                )
+                clauseChannel.close()
+                if (activeTurnGen.get() == myTurnGen && isAiHandling && isSessionOpen) {
+                    lastProviderUsed = reply.providerName
+                    appendAiTranscriptOnly(reply.text)
+                    CallDiagLogger.log(
+                        TAG,
+                        "[LLM_STREAM_DONE] provider=${reply.providerName} ms=${System.currentTimeMillis() - turnStartMs} chars=${reply.text.length}",
+                    )
+                }
+            }
+
+            try {
+                for (clause in clauseChannel) {
+                    if (activeTurnGen.get() != myTurnGen || !isAiHandling || !isSessionOpen) break
+                    bufferedFallbackClauses.add(clause)
+                    val cached = lookupCachedGreetingPcm48k(clause, selectedVoice)
+                    if (cached != null && cached.isNotEmpty()) {
+                        firstRealAudioSent.set(true)
+                        playbackChannel.trySend(cached)
+                        continue
+                    }
+
+                    var clauseBytes = 0
+                    if (shouldUseGeminiTts(config)) {
+                        val streamOk = runCatching {
+                            geminiTtsClient.synthesize48kStereoPcmStream(
+                                apiKeys = config.activeGeminiKeys(),
+                                text = clause,
+                                voiceName = selectedVoice,
+                                onPcm48kChunk = { chunk ->
+                                    if (chunk.isNotEmpty() && activeTurnGen.get() == myTurnGen && isAiHandling && isSessionOpen) {
+                                        if (firstRealAudioSent.compareAndSet(false, true)) {
+                                            CallDiagLogger.log(
+                                                TAG,
+                                                "[PIPE_TTFA] ttfaMs=${System.currentTimeMillis() - turnStartMs} clauseChars=${clause.length}",
+                                            )
+                                        }
+                                        clauseBytes += chunk.size
+                                        playbackChannel.trySend(chunk)
+                                    }
+                                },
+                            )
+                        }.getOrDefault(false)
+                        if (streamOk && clauseBytes > 0) continue
+                        val err = geminiTtsClient.lastError
+                        CallDiagLogger.log(TAG, "[TTS_GEMINI_MISS] voice=$selectedVoice err=$err")
+                        if (!notifiedDailyTtsLimit && (err?.startsWith("daily_quota_429") == true || err == "all_tts_model_slots_cooling")) {
+                            notifiedDailyTtsLimit = true
+                            CallOverlayStateHolder.appendTranscript(
+                                TranscriptSpeaker.SYSTEM,
+                                "Gemini free TTS daily limit reached — using Edge Neural cloud voice (Gemini LLM active).",
+                            )
+                        }
+                    }
+
+                    // Fallback cleanly when Gemini TTS is unavailable/429 without extra retry stalls
+                    val fallbackClausePcm = synthesizeFallbackNaturalPcm48k(clause, config)
+                    if (fallbackClausePcm != null && fallbackClausePcm.isNotEmpty() && activeTurnGen.get() == myTurnGen && isAiHandling && isSessionOpen) {
+                        if (firstRealAudioSent.compareAndSet(false, true)) {
+                            CallDiagLogger.log(TAG, "[PIPE_TTFA_FALLBACK] ttfaMs=${System.currentTimeMillis() - turnStartMs}")
+                        }
+                        playbackChannel.trySend(fallbackClausePcm)
+                    }
+                }
+            } finally {
+                llmJob.join()
+                playbackChannel.close()
             }
         }
     }
@@ -847,7 +1084,7 @@ class VoiceAssistantEngine(
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build(),
                 )
-                engine.setSpeechRate(1.02f)
+                engine.setSpeechRate(0.98f)
                 engine.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
@@ -927,10 +1164,12 @@ class VoiceAssistantEngine(
 
     private fun speakViaShizukuTelephony(clean: String) {
         val manager = shizukuAudioManager ?: return
+        val myTurnGen = activeTurnGen.incrementAndGet()
         stopListeningSafely()
         isAiSpeaking = true
 
         ioScope.launch {
+            if (activeTurnGen.get() != myTurnGen) return@launch
             val currentConfig = configRepository.current()
             val selectedVoice = currentConfig.geminiVoiceName.trim().ifEmpty { "Aoede" }
             val cachedHit = lookupCachedGreetingPcm48k(clean, selectedVoice)
@@ -940,19 +1179,20 @@ class VoiceAssistantEngine(
                     pcm48k = cachedHit,
                     onTxPcmSlice = { slice -> callAudioRecorder.writeAiPcm48kStereo(slice) },
                 ) {
+                    if (activeTurnGen.get() != myTurnGen) return@playPcm48kToTelephony
                     isAiSpeaking = false
                     val hadCb = pendingSpeechDoneCallback != null
                     fireAndClearSpeechDone()
                     if (!hadCb && isAiHandling && isSessionOpen) {
-                        mainHandler.postDelayed({ startListeningSafely() }, 40L)
+                        mainHandler.postDelayed({
+                            if (activeTurnGen.get() == myTurnGen) startListeningSafely()
+                        }, 40L)
                     }
                 }
                 return@launch
             }
 
-            if (shouldUseGeminiTts(currentConfig) &&
-                (!kokoroTtsClient.isConfigured(currentConfig.kokoroTtsUrl) || System.currentTimeMillis() < kokoroSkipUntilMs)
-            ) {
+            if (shouldUseGeminiTts(currentConfig)) {
                 val t0 = System.currentTimeMillis()
                 var firstChunkMs = -1L
                 var totalBytes = 0
@@ -961,22 +1201,29 @@ class VoiceAssistantEngine(
                     chunkChannel = chunkChannel,
                     onTxPcmSlice = { slice -> callAudioRecorder.writeAiPcm48kStereo(slice) },
                 ) { playedOk ->
+                    if (activeTurnGen.get() != myTurnGen || !isAiHandling || !isSessionOpen) {
+                        isAiSpeaking = false
+                        return@playStreamingPcm48kToTelephony
+                    }
                     if (playedOk) {
                         isAiSpeaking = false
                         val hadCb = pendingSpeechDoneCallback != null
                         fireAndClearSpeechDone()
-                        if (!hadCb && isAiHandling && isSessionOpen) {
-                            mainHandler.postDelayed({ startListeningSafely() }, 40L)
+                        if (!hadCb) {
+                            mainHandler.postDelayed({
+                                if (activeTurnGen.get() == myTurnGen) startListeningSafely()
+                            }, 40L)
                         }
-                    } else if (isAiHandling && isSessionOpen) {
+                    } else {
                         ioScope.launch {
+                            if (activeTurnGen.get() != myTurnGen || !isAiHandling || !isSessionOpen) return@launch
                             val fallbackPcm = synthesizeFallbackNaturalPcm48k(clean, currentConfig)
-                            if (fallbackPcm == null || fallbackPcm.isEmpty() || !isAiHandling || !isSessionOpen) {
+                            if (fallbackPcm == null || fallbackPcm.isEmpty() || activeTurnGen.get() != myTurnGen || !isAiHandling || !isSessionOpen) {
                                 isAiSpeaking = false
                                 val hadCb = pendingSpeechDoneCallback != null
                                 fireAndClearSpeechDone()
-                                if (!hadCb && isAiHandling && isSessionOpen) {
-                                    mainHandler.postDelayed({ startListeningSafely() }, 200L)
+                                if (!hadCb && activeTurnGen.get() == myTurnGen && isAiHandling && isSessionOpen) {
+                                    mainHandler.postDelayed({ startListeningSafely() }, 120L)
                                 }
                                 return@launch
                             }
@@ -984,17 +1231,15 @@ class VoiceAssistantEngine(
                                 pcm48k = fallbackPcm,
                                 onTxPcmSlice = { slice -> callAudioRecorder.writeAiPcm48kStereo(slice) },
                             ) {
+                                if (activeTurnGen.get() != myTurnGen) return@playPcm48kToTelephony
                                 isAiSpeaking = false
                                 val hadCb = pendingSpeechDoneCallback != null
                                 fireAndClearSpeechDone()
                                 if (!hadCb && isAiHandling && isSessionOpen) {
-                                    mainHandler.postDelayed({ startListeningSafely() }, 80L)
+                                    mainHandler.postDelayed({ startListeningSafely() }, 50L)
                                 }
                             }
                         }
-                    } else {
-                        isAiSpeaking = false
-                        fireAndClearSpeechDone()
                     }
                 }
 
@@ -1043,11 +1288,14 @@ class VoiceAssistantEngine(
                 pcm48k = pcm48k,
                 onTxPcmSlice = { slice -> callAudioRecorder.writeAiPcm48kStereo(slice) },
             ) {
+                if (activeTurnGen.get() != myTurnGen) return@playPcm48kToTelephony
                 isAiSpeaking = false
                 val hadCb = pendingSpeechDoneCallback != null
                 fireAndClearSpeechDone()
                 if (!hadCb && isAiHandling && isSessionOpen) {
-                    mainHandler.postDelayed({ startListeningSafely() }, 80L)
+                    mainHandler.postDelayed({
+                        if (activeTurnGen.get() == myTurnGen) startListeningSafely()
+                    }, 50L)
                 }
             }
         }
@@ -1058,18 +1306,30 @@ class VoiceAssistantEngine(
             config.preferredProvider != com.callassistant.ai.data.model.LlmProviderPreference.OFFLINE
 
     private fun lookupCachedGreetingPcm48k(clean: String, selectedVoice: String): ByteArray? {
+        val ramKey = microCacheKey(selectedVoice, clean)
+        microPhraseRamCache[ramKey]?.takeIf { it.isNotEmpty() }?.let { return it }
+
         if (cachedGreetingText == clean && cachedGreetingVoice == selectedVoice) {
             cachedGreetingPcm48k?.takeIf { it.isNotEmpty() }?.let { return it }
         }
         val config = configRepository.current()
-        if (clean == prewarmTargetPhrase(config) || clean == config.greetingMessage.trim() || clean == REACTIVE_HELLO_PHRASE) {
+        val owner = config.normalizedOwnerName()
+        if (clean == prewarmTargetPhrase(config) ||
+            clean == config.greetingMessage.trim() ||
+            clean == REACTIVE_HELLO_PHRASE ||
+            clean == relevantPhrase(owner) ||
+            clean == irrelevantDeclinePhrase(owner)
+        ) {
             val diskFile = greetingDiskCacheFile(selectedVoice, clean)
             if (diskFile.exists() && diskFile.length() > 4096L) {
                 val bytes = runCatching { diskFile.readBytes() }.getOrNull()
                 if (bytes != null && bytes.isNotEmpty()) {
-                    cachedGreetingText = clean
-                    cachedGreetingVoice = selectedVoice
-                    cachedGreetingPcm48k = bytes
+                    microPhraseRamCache[ramKey] = bytes
+                    if (clean == prewarmTargetPhrase(config)) {
+                        cachedGreetingText = clean
+                        cachedGreetingVoice = selectedVoice
+                        cachedGreetingPcm48k = bytes
+                    }
                     return bytes
                 }
             }
@@ -1083,16 +1343,6 @@ class VoiceAssistantEngine(
     ): ByteArray? {
         val selectedVoice = currentConfig.geminiVoiceName.trim().ifEmpty { "Aoede" }
         val t0 = System.currentTimeMillis()
-        if (kokoroTtsClient.isConfigured(currentConfig.kokoroTtsUrl) && t0 >= kokoroSkipUntilMs) {
-            val wav = kokoroTtsClient.synthesizeWav(currentConfig.kokoroTtsUrl, clean)
-            val pcm = wav?.let { TelephonyPcmConverter.wavBytesTo48kStereoPcm(it) }
-            if (pcm != null && pcm.isNotEmpty()) {
-                CallDiagLogger.log(TAG, "[TTS_SYNTH] provider=Kokoro ms=${System.currentTimeMillis() - t0} bytes=${pcm.size}")
-                return pcm
-            } else {
-                kokoroSkipUntilMs = System.currentTimeMillis() + 60_000L
-            }
-        }
         if (shouldUseGeminiTts(currentConfig)) {
             val gemPcm = runCatching {
                 geminiTtsClient.synthesize48kStereoPcm(
@@ -1111,6 +1361,17 @@ class VoiceAssistantEngine(
                 return gemPcm
             } else {
                 CallDiagLogger.log(TAG, "[TTS_GEMINI_MISS] voice=$selectedVoice err=${geminiTtsClient.lastError}")
+            }
+        }
+        if (kokoroTtsClient.isConfigured(currentConfig.kokoroTtsUrl) && kokoroHealthy && t0 >= kokoroSkipUntilMs) {
+            val wav = kokoroTtsClient.synthesizeWav(currentConfig.kokoroTtsUrl, clean)
+            val pcm = wav?.let { TelephonyPcmConverter.wavBytesTo48kStereoPcm(it) }
+            if (pcm != null && pcm.isNotEmpty()) {
+                CallDiagLogger.log(TAG, "[TTS_SYNTH] provider=Kokoro ms=${System.currentTimeMillis() - t0} bytes=${pcm.size}")
+                return pcm
+            } else {
+                kokoroHealthy = false
+                kokoroSkipUntilMs = System.currentTimeMillis() + 60_000L
             }
         }
         return null
@@ -1436,7 +1697,9 @@ class VoiceAssistantEngine(
     }
 
     private fun isPureInitialHello(text: String): Boolean {
-        val norm = text.lowercase()
+        val trimmed = text.trim()
+        if (trimmed in setOf("हेलो", "हलो", "हैलो", "هلو", "ہیلو", "हाँ", "हां")) return true
+        val norm = trimmed.lowercase()
             .replace(Regex("[^a-z\\s]"), " ")
             .trim()
             .replace(Regex("\\s+"), " ")

@@ -36,11 +36,21 @@ class EdgeNeuralTtsClient(
     var lastError: String? = null
         private set
 
+    fun prewarmConnection() {
+        runCatching {
+            val req = Request.Builder()
+                .url("https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().close()
+        }
+    }
+
     fun synthesizeMp3(
         text: String,
-        rate: String = "+6%",
+        rate: String = "+4%",
         pitch: String = "+0Hz",
-        timeoutMs: Long = 7500L,
+        timeoutMs: Long = 6000L,
     ): ByteArray? {
         lastError = null
         val clean = text.trim()
@@ -218,7 +228,10 @@ class EdgeNeuralTtsClient(
             "namaste", "haan", "ji", "abhi", "main", "unki", "bol", "rahi", "raha",
             "hoon", "hain", "bataiye", "kya", "kaam", "tha", "aap", "nahi", "kar",
             "baat", "bhai", "boss", "thode", "theek", "chahiye", "kab", "kyu", "kaise",
-            "zaroori", "samajh", "sun", "call", "baad", "mein", "karna", "paaya", "hoga",
+            "zaroori", "samajh", "sun", "baad", "mein", "karna", "paaya", "hoga",
+            "maaf", "kijiye", "dijiye", "zaroor", "bilkul", "dhanyawad", "sandesh",
+            "shubh", "naam", "silsile", "bata", "unhe", "sakoon", "taaki", "aapka",
+            "aapki", "jaan", "sakti", "karni", "hogi", "liye", "baare", "kripya", "yaad",
         )
     }
 }

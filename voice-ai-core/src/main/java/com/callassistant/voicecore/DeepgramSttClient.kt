@@ -45,8 +45,13 @@ class DeepgramSttClient(
         private val isOpen = AtomicBoolean(false)
         private val failed = AtomicBoolean(false)
         private val finalizeRequested = AtomicBoolean(false)
+        @Volatile
+        private var speechFinalSeen = false
         private val openLatch = CountDownLatch(1)
-        private val finalLatch = CountDownLatch(1)
+        @Volatile
+        private var finalLatch = CountDownLatch(1)
+        @Volatile
+        private var onPartialTranscript: ((String) -> Unit)? = null
         private val pendingAudio = ArrayDeque<ByteArray>(32)
 
         private val webSocket: WebSocket = client.newWebSocket(
@@ -54,7 +59,8 @@ class DeepgramSttClient(
                 .url(
                     "wss://api.deepgram.com/v1/listen" +
                         "?model=nova-3&language=multi&smart_format=true" +
-                        "&encoding=linear16&sample_rate=16000&channels=1&interim_results=true",
+                        "&encoding=linear16&sample_rate=16000&channels=1" +
+                        "&interim_results=true&endpointing=240&vad_events=true",
                 )
                 .addHeader("Authorization", "Token ${apiKey.trim()}")
                 .build(),
@@ -81,7 +87,12 @@ class DeepgramSttClient(
                             ?.trim()
                             .orEmpty()
                         val isFinal = parsed.optBoolean("is_final", false)
+                        val speechFinal = parsed.optBoolean("speech_final", false)
                         val fromFinalize = parsed.optBoolean("from_finalize", false)
+                        if (speechFinal) {
+                            speechFinalSeen = true
+                        }
+                        var liveDisplay: String? = null
                         synchronized(lock) {
                             if (isFinal) {
                                 if (transcript.isNotEmpty()) {
@@ -91,11 +102,21 @@ class DeepgramSttClient(
                             } else if (transcript.isNotEmpty()) {
                                 latestInterim = transcript
                             }
+                            liveDisplay = buildString {
+                                if (finalSegments.isNotEmpty()) append(finalSegments.joinToString(" "))
+                                if (latestInterim.isNotEmpty()) {
+                                    if (isNotEmpty()) append(' ')
+                                    append(latestInterim)
+                                }
+                            }.trim().takeIf { it.isNotEmpty() }
                         }
-                        if (finalizeRequested.get() && (fromFinalize || isFinal)) {
+                        liveDisplay?.let { partial ->
+                            onPartialTranscript?.invoke(partial)
+                        }
+                        if (finalizeRequested.get() && (fromFinalize || speechFinal || isFinal)) {
                             finalLatch.countDown()
                         }
-                    } else if (type == "Metadata" && finalizeRequested.get()) {
+                    } else if ((type == "Metadata" || type == "UtteranceEnd") && finalizeRequested.get()) {
                         finalLatch.countDown()
                     }
                 }
@@ -112,6 +133,20 @@ class DeepgramSttClient(
             },
         )
 
+        fun isHealthy(): Boolean = !failed.get()
+
+        fun hasSpeechFinal(): Boolean = speechFinalSeen
+
+        fun setOnPartialTranscript(listener: ((String) -> Unit)?) {
+            onPartialTranscript = listener
+        }
+
+        fun sendKeepAlive() {
+            if (isOpen.get() && !failed.get()) {
+                runCatching { webSocket.send("""{"type":"KeepAlive"}""") }
+            }
+        }
+
         fun sendPcmChunk(pcmBytes: ByteArray) {
             if (pcmBytes.isEmpty() || failed.get() || finalizeRequested.get()) return
             if (isOpen.get()) {
@@ -127,29 +162,39 @@ class DeepgramSttClient(
             }
         }
 
-        fun finalizeAndGetTranscript(timeoutMs: Long = 1600L): String? {
-            if (failed.get()) {
-                close()
-                return null
-            }
+        fun finalizeTurnAndGetTranscript(timeoutMs: Long = 900L): String? {
+            if (failed.get()) return null
             if (!isOpen.get()) {
                 runCatching { openLatch.await(450L, TimeUnit.MILLISECONDS) }
             }
-            if (!isOpen.get() || failed.get()) {
-                close()
-                return null
+            if (!isOpen.get() || failed.get()) return null
+
+            val alreadyFinalized = synchronized(lock) {
+                speechFinalSeen && finalSegments.isNotEmpty() && latestInterim.isBlank()
             }
             finalizeRequested.set(true)
             runCatching {
                 webSocket.send("""{"type":"Finalize"}""")
             }
-            runCatching { finalLatch.await(timeoutMs, TimeUnit.MILLISECONDS) }
+            val waitMs = if (alreadyFinalized) timeoutMs.coerceAtMost(80L) else timeoutMs
+            runCatching { finalLatch.await(waitMs, TimeUnit.MILLISECONDS) }
             val result = synchronized(lock) {
                 val combined = finalSegments.joinToString(" ").trim()
-                combined.ifBlank { latestInterim.trim() }
+                val resolved = combined.ifBlank { latestInterim.trim() }
+                finalSegments.clear()
+                latestInterim = ""
+                speechFinalSeen = false
+                finalLatch = CountDownLatch(1)
+                finalizeRequested.set(false)
+                resolved
             }
-            close()
             return result.takeIf { it.isNotBlank() }
+        }
+
+        fun finalizeAndGetTranscript(timeoutMs: Long = 1600L): String? {
+            val result = finalizeTurnAndGetTranscript(timeoutMs)
+            close()
+            return result
         }
 
         fun close() {

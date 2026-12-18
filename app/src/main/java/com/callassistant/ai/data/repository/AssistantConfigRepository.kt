@@ -38,18 +38,27 @@ class AssistantConfigRepository(
 
     private fun readConfig(): AssistantConfig {
         val defaults = AssistantConfig()
+        val savedGreeting = prefOrFallback(KEY_GREETING_MESSAGE, defaults.greetingMessage)
+        val normalizedGreeting = if (
+            savedGreeting == "Haan ji namaste! Dev Sir abhi busy hain, main unki assistant bol rahi hoon — bataiye kya kaam tha?"
+        ) {
+            defaults.greetingMessage
+        } else {
+            savedGreeting
+        }
         return AssistantConfig(
             autoPickupEnabled = prefs.getBoolean(KEY_AUTO_PICKUP_ENABLED, defaults.autoPickupEnabled),
             autoPickupDelaySeconds = prefs.getInt(KEY_AUTO_PICKUP_DELAY, defaults.autoPickupDelaySeconds)
                 .coerceIn(3, 14),
             ownerName = prefOrFallback(KEY_OWNER_NAME, defaults.ownerName),
-            greetingMessage = prefOrFallback(KEY_GREETING_MESSAGE, defaults.greetingMessage),
+            greetingMessage = normalizedGreeting,
             preferredProvider = LlmProviderPreference.fromName(
                 prefs.getString(KEY_PREFERRED_PROVIDER, defaults.preferredProvider.name),
             ),
             geminiApiKey = prefOrFallback(KEY_GEMINI_KEY, BuildConfig.ENV_GEMINI_API_KEY_1),
             geminiApiKey2 = prefOrFallback(KEY_GEMINI_KEY_2, BuildConfig.ENV_GEMINI_API_KEY_2),
             geminiApiKey3 = prefOrFallback(KEY_GEMINI_KEY_3, BuildConfig.ENV_GEMINI_API_KEY_3),
+            extraGeminiApiKeys = readExtraGeminiKeys(),
             groqApiKey = prefOrFallback(KEY_GROQ_KEY, BuildConfig.ENV_GROQ_API_KEY),
             deepgramApiKey = prefOrFallback(KEY_DEEPGRAM_KEY, BuildConfig.ENV_DEEPGRAM_API_KEY),
             livekitUrl = prefOrFallback(KEY_LIVEKIT_URL, BuildConfig.ENV_LIVEKIT_URL),
@@ -75,6 +84,15 @@ class AssistantConfigRepository(
         )
     }
 
+    private fun readExtraGeminiKeys(): List<String> {
+        val raw = prefs.getString(KEY_EXTRA_GEMINI_KEYS, null)?.trim() ?: return emptyList()
+        if (raw.isEmpty()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            List(arr.length()) { idx -> arr.optString(idx, "") }
+        }.getOrDefault(emptyList())
+    }
+
     private fun writeConfig(value: AssistantConfig) {
         prefs.edit()
             .putBoolean(KEY_AUTO_PICKUP_ENABLED, value.autoPickupEnabled)
@@ -85,6 +103,10 @@ class AssistantConfigRepository(
             .putString(KEY_GEMINI_KEY, value.geminiApiKey.trim())
             .putString(KEY_GEMINI_KEY_2, value.geminiApiKey2.trim())
             .putString(KEY_GEMINI_KEY_3, value.geminiApiKey3.trim())
+            .putString(
+                KEY_EXTRA_GEMINI_KEYS,
+                org.json.JSONArray(value.extraGeminiApiKeys.map { it.trim() }).toString(),
+            )
             .putString(KEY_GROQ_KEY, value.groqApiKey.trim())
             .putString(KEY_DEEPGRAM_KEY, value.deepgramApiKey.trim())
             .putString(KEY_LIVEKIT_URL, value.livekitUrl.trim())
@@ -112,6 +134,7 @@ class AssistantConfigRepository(
         private const val KEY_GEMINI_KEY = "gemini_api_key"
         private const val KEY_GEMINI_KEY_2 = "gemini_api_key_2"
         private const val KEY_GEMINI_KEY_3 = "gemini_api_key_3"
+        private const val KEY_EXTRA_GEMINI_KEYS = "extra_gemini_api_keys"
         private const val KEY_GROQ_KEY = "groq_api_key"
         private const val KEY_DEEPGRAM_KEY = "deepgram_api_key"
         private const val KEY_LIVEKIT_URL = "livekit_url"

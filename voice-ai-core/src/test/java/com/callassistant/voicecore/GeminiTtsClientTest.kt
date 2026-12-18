@@ -78,6 +78,44 @@ class GeminiTtsClientTest {
         assertTrue(seenAttempts.any { it == ("gemini-3.1-flash-tts-preview" to "Aoede") })
     }
 
+    @Test
+    fun `round-robin TTS tries 1 to 2 to 3 to 4 and wraps back to 1 when recovered`() {
+        var now = 1_000L
+        val rotator = GeminiKeyRotator(cooldownMillis = 10_000L, timeProvider = { now })
+        val okJson = sampleAudioResponseJson(600)
+        var blockedKey = "none"
+        val triedKeys = mutableListOf<String>()
+        val client = GeminiTtsClient(
+            rotator = rotator,
+            cooldownMillis = 10_000L,
+            timeProvider = { now },
+        ) { _, apiKey, _ ->
+            triedKeys += apiKey
+            if (apiKey == blockedKey) GeminiHttpOutcome(429, "{}") else GeminiHttpOutcome(200, okJson)
+        }
+        val keys = listOf("k1", "k2", "k3", "k4")
+
+        assertNotNull(client.synthesize48kStereoPcm(keys, "hi", "Aoede"))
+        assertEquals(1, client.rotator.currentSnapshot().activeSlotNumber)
+
+        blockedKey = "k1"
+        assertNotNull(client.synthesize48kStereoPcm(keys, "hi", "Aoede"))
+        assertEquals(2, client.rotator.currentSnapshot().activeSlotNumber)
+
+        blockedKey = "k2"
+        assertNotNull(client.synthesize48kStereoPcm(keys, "hi", "Aoede"))
+        assertEquals(3, client.rotator.currentSnapshot().activeSlotNumber)
+
+        blockedKey = "k3"
+        assertNotNull(client.synthesize48kStereoPcm(keys, "hi", "Aoede"))
+        assertEquals(4, client.rotator.currentSnapshot().activeSlotNumber)
+
+        now += 15_000L
+        blockedKey = "k4"
+        assertNotNull(client.synthesize48kStereoPcm(keys, "hi", "Aoede"))
+        assertEquals(1, client.rotator.currentSnapshot().activeSlotNumber)
+    }
+
     private fun sampleAudioResponseJson(sampleCount: Int): String {
         val raw24k = ByteArray(sampleCount * 2)
         val bb = ByteBuffer.wrap(raw24k).order(ByteOrder.LITTLE_ENDIAN)

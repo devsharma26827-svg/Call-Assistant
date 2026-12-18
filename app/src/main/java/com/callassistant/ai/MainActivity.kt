@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.callassistant.ai.shizuku.ShizukuReadyState
 import com.callassistant.ai.telecom.RoleAndPermissionManager
 import com.callassistant.ai.ui.ContactEditorDraft
+import com.callassistant.ai.ui.DisplayRefreshHelper
 import com.callassistant.ai.ui.MainScreen
 import com.callassistant.ai.ui.MainViewModel
 import com.callassistant.ai.ui.theme.CallAssistantTheme
@@ -62,6 +63,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DisplayRefreshHelper.enableHighRefreshRate(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -248,6 +250,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        DisplayRefreshHelper.enableHighRefreshRate(this)
         viewModel.refreshReadiness()
     }
 

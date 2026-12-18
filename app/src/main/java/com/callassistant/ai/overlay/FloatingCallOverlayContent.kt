@@ -142,10 +142,10 @@ private fun RefinedWhisperComposer(
     val focusRequester = remember { FocusRequester() }
     val probeChips = remember {
         listOf(
-            "Naam puchho" to "Politely ask the caller's full name first.",
-            "Kaam puchho" to "Politely ask the specific purpose/topic of the call.",
-            "Detail puchho" to "Probe politely for the exact detail behind the urgent/important request.",
-            "Kab free hain?" to "Let them know Dev Sir will reach out shortly when free.",
+            "Naam puchho" to "Politely and warmly ask the caller's good name first.",
+            "Kaam puchho" to "Politely ask what specific work or message the call is regarding, with warm courtesy.",
+            "Detail puchho" to "Gracefully and respectfully ask for the exact detail behind the urgent/important work.",
+            "Kab free hain?" to "Politely reassure them that Boss will reach out shortly as soon as free.",
         )
     }
 

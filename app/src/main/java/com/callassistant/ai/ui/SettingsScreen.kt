@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -412,8 +413,8 @@ private fun MainSettingsPage(
                         ),
                         OneUIGroupItemData(
                             title = "API & Keys Control Center",
-                            subtitle = "Gemini rotation, Groq, Deepgram, LiveKit, Kokoro",
-                            value = "$geminiCount/3",
+                            subtitle = "Unlimited Gemini rotation, Groq, Deepgram, LiveKit, Kokoro",
+                            value = "$geminiCount Active",
                             onClick = { onNavigate(SettingsSubpage.API_CONTROL) },
                         ),
                         OneUIGroupItemData(
@@ -1167,6 +1168,7 @@ private fun ApiControlCenterScreen(
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             LiquidGlassCard {
+                val slots = config.allGeminiSlots()
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1174,7 +1176,7 @@ private fun ApiControlCenterScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Gemini 3-Key Rotation",
+                            text = "Gemini Key Rotation (${slots.size})",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.textPrimary,
@@ -1182,36 +1184,40 @@ private fun ApiControlCenterScreen(
                         LiquidGlassPill(text = rotation.activeProviderLabel, accentColor = palette.green)
                     }
                     Text(
-                        text = "Auto failover: Key #1 -> Key #2 -> Key #3 -> Groq -> Offline (${rotation.lastEvent}).",
+                        text = "Round-robin failover: Key #1 -> #2 -> ... -> #${slots.size} -> #1; Groq/Edge runs only if all keys fail (${rotation.lastEvent}).",
                         fontSize = 13.sp,
                         color = palette.textSecondary,
                     )
-                    OutlinedTextField(
-                        value = config.geminiApiKey,
-                        onValueChange = { v -> onUpdateConfig { it.copy(geminiApiKey = v) } },
-                        label = { Text("Gemini API Key #1") },
-                        visualTransformation = visual,
-                        singleLine = true,
+                    slots.forEachIndexed { idx, slotValue ->
+                        OutlinedTextField(
+                            value = slotValue,
+                            onValueChange = { v -> onUpdateConfig { it.withGeminiSlotUpdated(idx, v) } },
+                            label = { Text("Gemini API Key #${idx + 1}") },
+                            visualTransformation = visual,
+                            singleLine = true,
+                            trailingIcon = if (idx >= 3) {
+                                {
+                                    TextButton(
+                                        onClick = { onUpdateConfig { it.withRemovedExtraGeminiSlot(idx) } },
+                                    ) {
+                                        Text(
+                                            text = "Remove",
+                                            fontSize = 11.sp,
+                                            color = palette.textSecondary,
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = fieldColors,
+                        )
+                    }
+                    LiquidGlassActionPill(
+                        text = "+ Add API (Key #${slots.size + 1})",
+                        onClick = { onUpdateConfig { it.withAddedGeminiSlot() } },
                         modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors,
-                    )
-                    OutlinedTextField(
-                        value = config.geminiApiKey2,
-                        onValueChange = { v -> onUpdateConfig { it.copy(geminiApiKey2 = v) } },
-                        label = { Text("Gemini API Key #2") },
-                        visualTransformation = visual,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors,
-                    )
-                    OutlinedTextField(
-                        value = config.geminiApiKey3,
-                        onValueChange = { v -> onUpdateConfig { it.copy(geminiApiKey3 = v) } },
-                        label = { Text("Gemini API Key #3") },
-                        visualTransformation = visual,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors,
                     )
                     LiquidGlassActionPill(
                         text = "Reset Gemini Key Cooldowns",

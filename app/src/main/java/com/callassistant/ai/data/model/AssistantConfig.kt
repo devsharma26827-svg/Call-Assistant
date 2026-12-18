@@ -47,11 +47,12 @@ data class AssistantConfig(
     val autoPickupDelaySeconds: Int = 7,
     val ownerName: String = "Dev Sir",
     val greetingMessage: String =
-        "Haan ji namaste! Dev Sir abhi busy hain, main unki assistant bol rahi hoon — bataiye kya kaam tha?",
+        "Ji namaste! Main Dev Sir ki assistant bol rahi hoon — please bataiye kis kaam ke silsile mein baat karni thi, taaki main unhe abhi bata sakoon?",
     val preferredProvider: LlmProviderPreference = LlmProviderPreference.AUTO,
     val geminiApiKey: String = "",
     val geminiApiKey2: String = "",
     val geminiApiKey3: String = "",
+    val extraGeminiApiKeys: List<String> = emptyList(),
     val groqApiKey: String = "",
     val deepgramApiKey: String = "",
     val livekitUrl: String = "",
@@ -72,13 +73,43 @@ data class AssistantConfig(
     fun normalizedOwnerName(): String = ownerName.trim().ifEmpty { "Dev Sir" }
 
     /**
-     * Ordered non-blank Gemini API keys for automatic quota/rate-limit rotation (Key 1 -> Key 2 -> Key 3).
+     * All configured Gemini slots in display order (#1, #2, #3, #4, ...).
+     */
+    fun allGeminiSlots(): List<String> =
+        listOf(geminiApiKey, geminiApiKey2, geminiApiKey3) + extraGeminiApiKeys
+
+    /**
+     * Ordered non-blank Gemini API keys for automatic circular round-robin rotation
+     * (Key 1 -> Key 2 -> Key 3 -> Key 4 ... -> Key 1).
      */
     fun activeGeminiKeys(): List<String> =
-        listOf(geminiApiKey, geminiApiKey2, geminiApiKey3)
+        allGeminiSlots()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
+
+    fun withGeminiSlotUpdated(index: Int, value: String): AssistantConfig = when (index) {
+        0 -> copy(geminiApiKey = value)
+        1 -> copy(geminiApiKey2 = value)
+        2 -> copy(geminiApiKey3 = value)
+        else -> {
+            val extraIdx = index - 3
+            if (extraIdx in extraGeminiApiKeys.indices) {
+                copy(extraGeminiApiKeys = extraGeminiApiKeys.toMutableList().apply { set(extraIdx, value) })
+            } else {
+                this
+            }
+        }
+    }
+
+    fun withAddedGeminiSlot(): AssistantConfig =
+        copy(extraGeminiApiKeys = extraGeminiApiKeys + "")
+
+    fun withRemovedExtraGeminiSlot(index: Int): AssistantConfig {
+        val extraIdx = index - 3
+        if (extraIdx !in extraGeminiApiKeys.indices) return this
+        return copy(extraGeminiApiKeys = extraGeminiApiKeys.toMutableList().apply { removeAt(extraIdx) })
+    }
 
     fun hasAnyGeminiKey(): Boolean = activeGeminiKeys().isNotEmpty()
 

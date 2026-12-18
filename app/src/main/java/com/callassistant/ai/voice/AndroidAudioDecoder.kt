@@ -59,7 +59,7 @@ object AndroidAudioDecoder {
             var outputDone = false
             while (!outputDone) {
                 if (!inputDone) {
-                    val inIdx = codec!!.dequeueInputBuffer(1500L)
+                    val inIdx = codec!!.dequeueInputBuffer(0L)
                     if (inIdx >= 0) {
                         val inBuf = codec!!.getInputBuffer(inIdx)!!
                         val sampleSize = extractor.readSampleData(inBuf, 0)
@@ -73,7 +73,7 @@ object AndroidAudioDecoder {
                     }
                 }
                 while (true) {
-                    val outIdx = codec!!.dequeueOutputBuffer(info, 1500L)
+                    val outIdx = codec!!.dequeueOutputBuffer(info, if (inputDone) 1000L else 0L)
                     when {
                         outIdx >= 0 -> {
                             val outBuf = codec!!.getOutputBuffer(outIdx)

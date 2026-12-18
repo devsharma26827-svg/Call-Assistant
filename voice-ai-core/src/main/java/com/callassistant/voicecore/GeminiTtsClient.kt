@@ -24,14 +24,14 @@ import org.json.JSONObject
  * as soon as the first SSE chunk arrives for sub-1s time-to-first-audio.
  */
 class GeminiTtsClient(
-    val rotator: GeminiKeyRotator = GeminiKeyRotator(cooldownMillis = 8_000L),
-    private val timeoutMs: Int = 7_500,
-    private val cooldownMillis: Long = 8_000L,
+    val rotator: GeminiKeyRotator = GeminiKeyRotator(cooldownMillis = 30_000L),
+    private val timeoutMs: Int = 6_000,
+    private val cooldownMillis: Long = 30_000L,
     private val timeProvider: () -> Long = { System.currentTimeMillis() },
     private val transport: ((model: String, apiKey: String, payloadJson: String) -> GeminiHttpOutcome)? = null,
 ) {
     private val modelSlotCooldownUntil = ConcurrentHashMap<String, Long>()
-    private val nextSlotCursor = AtomicInteger(0)
+    private val activeSlotNumber = AtomicInteger(1)
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -56,7 +56,20 @@ class GeminiTtsClient(
 
     fun resetCooldowns() {
         modelSlotCooldownUntil.clear()
+        activeSlotNumber.set(1)
         rotator.resetCooldowns()
+    }
+
+    fun prewarmConnection(apiKeys: List<String>) {
+        val cleanKey = apiKeys.firstOrNull { it.isNotBlank() }?.trim() ?: return
+        runCatching {
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts")
+                .addHeader("x-goog-api-key", cleanKey)
+                .get()
+                .build()
+            httpClient.newCall(req).execute().close()
+        }
     }
 
     fun synthesize48kStereoPcm(
@@ -99,14 +112,15 @@ class GeminiTtsClient(
             return false
         }
 
-        val startOffset = Math.floorMod(nextSlotCursor.getAndIncrement(), slots.size)
+        val currentSlot = activeSlotNumber.get()
+        val startOffset = slots.indexOfFirst { it.first >= currentSlot }
+            .let { if (it < 0) 0 else it }
         val rotatedSlots = List(slots.size) { i -> slots[(startOffset + i) % slots.size] }
 
         val voice = voiceName.trim().ifEmpty { "Aoede" }
         val attempts = candidateAttemptsForVoice(voice)
         val payloadCache = HashMap<String, String>(2)
         val now = timeProvider()
-
         var attemptedAny = false
         for ((model, effectiveVoice) in attempts) {
             val payload = payloadCache.getOrPut(effectiveVoice) { buildPayloadJson(clean, effectiveVoice) }
@@ -125,34 +139,54 @@ class GeminiTtsClient(
                         is SseAttemptResult.Success -> {
                             lastModelUsed = model
                             lastVoiceUsed = effectiveVoice
+                            activeSlotNumber.set(slotNumber)
                             rotator.markSuccess(slotNumber, slots.size)
                             return true
                         }
                         is SseAttemptResult.RateLimit -> {
-                            modelSlotCooldownUntil[cooldownKey] = timeProvider() + cooldownMillis
-                            lastError = "http_${sseResult.code}_${model}_slot_$slotNumber"
+                            val cd = if (sseResult.isDailyExhausted) {
+                                maxOf(cooldownMillis, 900_000L)
+                            } else {
+                                cooldownMillis
+                            }
+                            modelSlotCooldownUntil[cooldownKey] = timeProvider() + cd
+                            val nextSlot = (slotNumber % slots.size) + 1
+                            activeSlotNumber.set(nextSlot)
+                            lastError = if (sseResult.isDailyExhausted) {
+                                "daily_quota_429_${model}_slot_$slotNumber"
+                            } else {
+                                "http_${sseResult.code}_${model}_slot_$slotNumber"
+                            }
                         }
                         is SseAttemptResult.BadVoice -> {
                             lastError = "http_400_${model}_$effectiveVoice"
                             break // This model doesn't support effectiveVoice on any key; move to next attempt.
                         }
                         is SseAttemptResult.Error -> {
-                            // Fall back cleanly to REST :generateContent once in case SSE connection dropped before chunk 0.
-                            val restOutcome = executeRestRequest(model, apiKey, payload)
-                            if (restOutcome.statusCode in 200..299 && !restOutcome.body.isNullOrBlank()) {
-                                val decoded = decodeAudioTo48kStereoPcm(restOutcome.body, applyFadeEdges = true)
-                                if (decoded != null && decoded.isNotEmpty()) {
-                                    onPcm48kChunk(decoded)
-                                    lastModelUsed = model
-                                    lastVoiceUsed = effectiveVoice
-                                    rotator.markSuccess(slotNumber, slots.size)
-                                    return true
+                            if (sseResult.detail == "empty_sse_audio" || sseResult.detail == "sse_exception" || sseResult.detail == "empty_body") {
+                                val restOutcome = executeRestRequest(model, apiKey, payload)
+                                if (restOutcome.statusCode in 200..299 && !restOutcome.body.isNullOrBlank()) {
+                                    val decoded = decodeAudioTo48kStereoPcm(restOutcome.body, applyFadeEdges = true)
+                                    if (decoded != null && decoded.isNotEmpty()) {
+                                        onPcm48kChunk(decoded)
+                                        lastModelUsed = model
+                                        lastVoiceUsed = effectiveVoice
+                                        activeSlotNumber.set(slotNumber)
+                                        rotator.markSuccess(slotNumber, slots.size)
+                                        return true
+                                    }
+                                } else if (restOutcome.isRateLimitOrQuota) {
+                                    modelSlotCooldownUntil[cooldownKey] = timeProvider() + cooldownMillis
+                                    activeSlotNumber.set((slotNumber % slots.size) + 1)
+                                    lastError = "http_${restOutcome.statusCode}_${model}_slot_$slotNumber"
+                                } else {
+                                    lastError = "http_${restOutcome.statusCode}_${model}_stream_rest"
                                 }
-                            } else if (restOutcome.isRateLimitOrQuota) {
-                                modelSlotCooldownUntil[cooldownKey] = timeProvider() + cooldownMillis
-                                lastError = "http_${restOutcome.statusCode}_${model}_slot_$slotNumber"
                             } else {
-                                lastError = "http_${restOutcome.statusCode}_${model}_stream_rest"
+                                if (sseResult.detail == "http_404") {
+                                    modelSlotCooldownUntil[cooldownKey] = timeProvider() + cooldownMillis * 4
+                                }
+                                lastError = "${sseResult.detail}_${model}_slot_$slotNumber"
                             }
                         }
                     }
@@ -164,12 +198,14 @@ class GeminiTtsClient(
                             onPcm48kChunk(decoded)
                             lastModelUsed = model
                             lastVoiceUsed = effectiveVoice
+                            activeSlotNumber.set(slotNumber)
                             rotator.markSuccess(slotNumber, slots.size)
                             return true
                         }
                         lastError = "empty_audio_$model"
                     } else if (outcome.isRateLimitOrQuota) {
                         modelSlotCooldownUntil[cooldownKey] = timeProvider() + cooldownMillis
+                        activeSlotNumber.set((slotNumber % slots.size) + 1)
                         lastError = "http_${outcome.statusCode}_${model}_slot_$slotNumber"
                     } else if (outcome.statusCode == 400) {
                         lastError = "http_400_$model"
@@ -184,6 +220,7 @@ class GeminiTtsClient(
         if (!attemptedAny) {
             lastError = "all_tts_model_slots_cooling"
         }
+        rotator.markAllGeminiExhausted(slots.size, fallbackProvider = "Edge Neural")
         return false
     }
 
@@ -221,10 +258,10 @@ class GeminiTtsClient(
             listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
         } else {
             listOf(
-                "gemini-3.8-flash-lite-tts",
-                "gemini-3.8-flash-tts",
                 "gemini-3.1-flash-tts-preview",
                 "gemini-2.5-flash-preview-tts",
+                "gemini-3.8-flash-lite-tts",
+                "gemini-3.8-flash-tts",
             )
         }
 
@@ -292,17 +329,17 @@ class GeminiTtsClient(
 
     private sealed interface SseAttemptResult {
         data object Success : SseAttemptResult
-        data class RateLimit(val code: Int) : SseAttemptResult
+        data class RateLimit(val code: Int, val isDailyExhausted: Boolean = false) : SseAttemptResult
         data object BadVoice : SseAttemptResult
         data class Error(val detail: String) : SseAttemptResult
     }
 
     private fun clientForModel(model: String): OkHttpClient =
         if (model == "gemini-2.5-flash-preview-tts") {
-            // Cap slow 2.5 preview TTS at 4.8s so a stalled preview backend never causes 10s+ dead air.
+            // Cap slow 2.5 preview TTS at 3.2s so a stalled preview backend fails over rapidly.
             httpClient.newBuilder()
-                .readTimeout(4_800L, TimeUnit.MILLISECONDS)
-                .callTimeout(5_500L, TimeUnit.MILLISECONDS)
+                .readTimeout(3_000L, TimeUnit.MILLISECONDS)
+                .callTimeout(3_500L, TimeUnit.MILLISECONDS)
                 .build()
         } else {
             httpClient
@@ -323,7 +360,11 @@ class GeminiTtsClient(
         return runCatching {
             clientForModel(model).newCall(req).execute().use { resp ->
                 if (resp.code == 429 || resp.code == 403) {
-                    return@use SseAttemptResult.RateLimit(resp.code)
+                    val errBody = runCatching { resp.body?.string() }.getOrNull().orEmpty()
+                    val isDaily = errBody.contains("PerDay", ignoreCase = true) ||
+                        errBody.contains("FreeTier", ignoreCase = true) ||
+                        errBody.contains("RESOURCE_EXHAUSTED", ignoreCase = true)
+                    return@use SseAttemptResult.RateLimit(resp.code, isDailyExhausted = isDaily)
                 }
                 if (resp.code == 400) {
                     return@use SseAttemptResult.BadVoice

@@ -61,6 +61,10 @@ class ShizukuCallAudioManager(
     private var activeRxLabel: String = "VOICE_CALL_MONO_DEFAULT"
     @Volatile
     private var rxSpeechConfirmedForSession: Boolean = false
+    @Volatile
+    private var sessionDeepgramStream: DeepgramSttClient.LiveStream? = null
+    @Volatile
+    private var sessionDeepgramKey: String = ""
 
     private val _uiState = MutableStateFlow(ShizukuBridgeUiState())
     val uiState: StateFlow<ShizukuBridgeUiState> = _uiState.asStateFlow()
@@ -166,9 +170,31 @@ class ShizukuCallAudioManager(
         }
     }
 
-    fun startTelephonySession(): Boolean {
+    fun prewarmBridge(deepgramApiKey: String = "") {
+        scope.launch(Dispatchers.IO) {
+            val t0 = System.currentTimeMillis()
+            val cleanKey = deepgramApiKey.trim()
+            if (cleanKey.isNotEmpty()) {
+                ensurePersistentDeepgram(cleanKey)?.sendKeepAlive()
+            }
+            if (!isReadyForCall()) return@launch
+            val ready = synchronized(pipeLock) { ensurePipeLocked() }
+            CallDiagLogger.log(
+                TAG,
+                "[SHIZUKU_PREWARM] pipeReady=$ready dgWarm=${sessionDeepgramStream != null} ms=${System.currentTimeMillis() - t0}",
+            )
+        }
+    }
+
+    fun startTelephonySession(deepgramApiKey: String = ""): Boolean {
         activeRxCandidateIdx = 0
         rxSpeechConfirmedForSession = false
+        val cleanKey = deepgramApiKey.trim()
+        if (cleanKey.isNotEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                ensurePersistentDeepgram(cleanKey)?.sendKeepAlive()
+            }
+        }
         val resp = sendCommand(ShizukuCallAudioDaemon.CMD_START_SESSION, ByteArray(0))
         val ok = resp != null && resp.first == 1.toByte()
         CallDiagLogger.log(TAG, "[SHIZUKU_SESSION_START] ok=$ok")
@@ -198,7 +224,8 @@ class ShizukuCallAudioManager(
                 onDone(false)
                 return@launch
             }
-            sendCommand(ShizukuCallAudioDaemon.CMD_STOP_RX, ByteArray(0))
+            sendCommand(ShizukuCallAudioDaemon.CMD_PAUSE_RX, ByteArray(0))
+            sessionDeepgramStream?.sendKeepAlive()
             CallDiagLogger.log(TAG, "[SHIZUKU_TX_SPEAK_START] pcmBytes=${pcm48k.size}")
             var offset = 0
             var totalWritten = 0
@@ -249,7 +276,8 @@ class ShizukuCallAudioManager(
                     if (!isActive) break
                     if (pcm48k.isEmpty()) continue
                     if (!rxStopped) {
-                        sendCommand(ShizukuCallAudioDaemon.CMD_STOP_RX, ByteArray(0))
+                        sendCommand(ShizukuCallAudioDaemon.CMD_PAUSE_RX, ByteArray(0))
+                        sessionDeepgramStream?.sendKeepAlive()
                         rxStopped = true
                         CallDiagLogger.log(TAG, "[SHIZUKU_TX_STREAM_START]")
                     }
@@ -284,14 +312,73 @@ class ShizukuCallAudioManager(
         }
     }
 
-    fun stopPlayback() {
+    fun stopPlayback(flushHardware: Boolean = false) {
         playbackJob?.cancel()
         playbackJob = null
+        if (flushHardware) {
+            scope.launch(Dispatchers.IO) {
+                sendCommand(ShizukuCallAudioDaemon.CMD_FLUSH_TX, ByteArray(0))
+            }
+        }
+    }
+
+    fun startContinuousDownlinkForLive(
+        onPcm16kChunk: (ByteArray) -> Unit,
+        onUnavailable: (String) -> Unit,
+    ) {
+        captureJob?.cancel()
+        captureJob = scope.launch(Dispatchers.IO) {
+            if (!openRxWithLogging(activeRxCandidateIdx)) {
+                onUnavailable("No RX AudioRecord source opened")
+                return@launch
+            }
+            var candidateStartedAt = System.currentTimeMillis()
+            var emptyCount = 0
+            var peakRms = 0.0
+            CallDiagLogger.log(TAG, "[SHIZUKU_LIVE_RX_START] src=$activeRxLabel idx=$activeRxCandidateIdx")
+            try {
+                while (isActive) {
+                    val resp = sendCommand(ShizukuCallAudioDaemon.CMD_READ_PCM, intToBytes(640))
+                    val chunk = resp?.second ?: ByteArray(0)
+                    val now = System.currentTimeMillis()
+                    if (chunk.isEmpty()) {
+                        emptyCount++
+                        if (emptyCount > 100 && now - candidateStartedAt > 1200L) {
+                            if (tryNextRxCandidate()) {
+                                candidateStartedAt = now
+                                emptyCount = 0
+                                peakRms = 0.0
+                                continue
+                            }
+                            onUnavailable("RX returned no frames ($activeRxLabel)")
+                            return@launch
+                        }
+                        delay(10L)
+                        continue
+                    }
+                    emptyCount = 0
+                    val rms = computePcm16Rms(chunk)
+                    if (rms > peakRms) peakRms = rms
+                    if (rms >= 35.0) rxSpeechConfirmedForSession = true
+                    if (!rxSpeechConfirmedForSession && now - candidateStartedAt > 3500L && peakRms < 1.5) {
+                        if (tryNextRxCandidate()) {
+                            candidateStartedAt = now
+                            peakRms = 0.0
+                            continue
+                        }
+                    }
+                    onPcm16kChunk(applyFixedStreamGain(chunk, 2.2))
+                }
+            } finally {
+                sendCommand(ShizukuCallAudioDaemon.CMD_PAUSE_RX, ByteArray(0))
+            }
+        }
     }
 
     fun startDownlinkCaptureTurn(
         deepgramApiKey: String,
         onRxPcmChunk: ((ByteArray) -> Unit)? = null,
+        onPartialTranscript: ((String) -> Unit)? = null,
         onTranscript: (String) -> Unit,
         onNoSpeech: () -> Unit,
         onUnavailable: (String) -> Unit,
@@ -302,6 +389,9 @@ class ShizukuCallAudioManager(
             return
         }
         captureJob = scope.launch(Dispatchers.IO) {
+            // Keep persistent Deepgram WS open/prewarmed across turns!
+            val persistentDg = ensurePersistentDeepgram(deepgramApiKey)
+            persistentDg?.setOnPartialTranscript(onPartialTranscript)
             if (!openRxWithLogging(activeRxCandidateIdx)) {
                 onUnavailable("No RX AudioRecord source opened")
                 return@launch
@@ -309,7 +399,7 @@ class ShizukuCallAudioManager(
 
             val captured = ByteArrayOutputStream(64 * 1024)
             val preRoll = ArrayDeque<ByteArray>(5)
-            var liveSttStream: DeepgramSttClient.LiveStream? = null
+            var liveSttStream: DeepgramSttClient.LiveStream? = persistentDg
             var speechStarted = false
             var speechStartedAt = 0L
             var lastVoiceAt = 0L
@@ -323,15 +413,18 @@ class ShizukuCallAudioManager(
             var candidateStartedAt = startedAt
             var emptyCount = 0
 
-            CallDiagLogger.log(TAG, "[SHIZUKU_RX_LISTEN_START] src=$activeRxLabel idx=$activeRxCandidateIdx confirmed=$rxSpeechConfirmedForSession")
+            CallDiagLogger.log(
+                TAG,
+                "[SHIZUKU_RX_LISTEN_START] src=$activeRxLabel idx=$activeRxCandidateIdx confirmed=$rxSpeechConfirmedForSession dgPrewarmed=${liveSttStream?.isHealthy() == true}",
+            )
             try {
                 while (isActive) {
-                    val resp = sendCommand(ShizukuCallAudioDaemon.CMD_READ_PCM, intToBytes(1280))
+                    val resp = sendCommand(ShizukuCallAudioDaemon.CMD_READ_PCM, intToBytes(640))
                     val chunk = resp?.second ?: ByteArray(0)
                     val now = System.currentTimeMillis()
                     if (chunk.isEmpty()) {
                         emptyCount++
-                        if (emptyCount > 25 && now - candidateStartedAt > 1200L) {
+                        if (emptyCount > 100 && now - candidateStartedAt > 1200L) {
                             if (tryNextRxCandidate()) {
                                 candidateStartedAt = now
                                 emptyCount = 0
@@ -343,7 +436,7 @@ class ShizukuCallAudioManager(
                             onUnavailable("RX returned no frames ($activeRxLabel)")
                             return@launch
                         }
-                        delay(40L)
+                        delay(10L)
                         continue
                     }
                     emptyCount = 0
@@ -368,7 +461,10 @@ class ShizukuCallAudioManager(
                             rxSpeechConfirmedForSession = true
                             speechStartedAt = now
                             lastVoiceAt = now
-                            liveSttStream = deepgramClient.openLiveStream(deepgramApiKey)
+                            if (liveSttStream == null || liveSttStream?.isHealthy() != true) {
+                                liveSttStream = ensurePersistentDeepgram(deepgramApiKey)
+                                liveSttStream?.setOnPartialTranscript(onPartialTranscript)
+                            }
                             while (preRoll.isNotEmpty()) {
                                 val pre = preRoll.removeFirst()
                                 captured.write(pre)
@@ -383,8 +479,6 @@ class ShizukuCallAudioManager(
                         } else {
                             if (preRoll.size >= 5) preRoll.removeFirst()
                             preRoll.addLast(chunk)
-                            // Only probe other RX candidates if downlink speech has NOT yet been verified this call.
-                            // Wait 3.5s on initial candidate so a caller pausing before saying "Hello?" isn't clipped.
                             if (!rxSpeechConfirmedForSession && now - candidateStartedAt > 3500L && peakRms < 1.5) {
                                 if (tryNextRxCandidate()) {
                                     candidateStartedAt = now
@@ -416,31 +510,28 @@ class ShizukuCallAudioManager(
                         liveSttStream?.sendPcmChunk(applyFixedStreamGain(chunk, 2.2))
                         val keepThreshold = maxOf(40.0, noiseFloor * 1.5).coerceAtMost(150.0)
                         if (rms >= keepThreshold) lastVoiceAt = now
-                        if (now - lastVoiceAt >= 350L || now - speechStartedAt >= 8500L) {
+                        val dynamicHangoverMs = if (liveSttStream?.hasSpeechFinal() == true) 150L else 240L
+                        if (now - lastVoiceAt >= dynamicHangoverMs || now - speechStartedAt >= 8500L) {
                             break
                         }
                     }
                 }
             } finally {
-                sendCommand(ShizukuCallAudioDaemon.CMD_STOP_RX, ByteArray(0))
-                if (!isActive) {
-                    liveSttStream?.close()
-                }
+                sendCommand(ShizukuCallAudioDaemon.CMD_PAUSE_RX, ByteArray(0))
+                liveSttStream?.setOnPartialTranscript(null)
             }
 
             if (!isActive) {
-                liveSttStream?.close()
                 return@launch
             }
             val rawPcm = captured.toByteArray()
             if (rawPcm.size < 6400) {
-                liveSttStream?.close()
                 CallDiagLogger.log(TAG, "[SHIZUKU_RX_STATS] shortPcm=${rawPcm.size} src=$activeRxLabel peakRms=${peakRms.toInt()}")
                 onNoSpeech()
                 return@launch
             }
             val sttStart = System.currentTimeMillis()
-            val wsTranscript = liveSttStream?.finalizeAndGetTranscript(timeoutMs = 1500L)
+            val wsTranscript = liveSttStream?.finalizeTurnAndGetTranscript(timeoutMs = 1250L)
             if (!isActive) return@launch
             if (!wsTranscript.isNullOrBlank()) {
                 val sttMs = System.currentTimeMillis() - sttStart
@@ -448,6 +539,17 @@ class ShizukuCallAudioManager(
                 onTranscript(wsTranscript)
                 return@launch
             }
+
+            // Skip slow 2-4s blocking REST WAV upload on tiny low-energy breath/noise blips when WS heard nothing
+            if (rawPcm.size < 19200 && peakRms < 220.0) {
+                CallDiagLogger.log(TAG, "[SHIZUKU_RX_SKIP_BLIP] bytes=${rawPcm.size} peakRms=${peakRms.toInt()}")
+                onNoSpeech()
+                return@launch
+            }
+
+            // Re-open healthy persistent stream in case socket timed out cleanly before falling back to WAV REST
+            sessionDeepgramStream?.close()
+            sessionDeepgramStream = null
 
             val (boostedPcm, rawPeak, gain) = normalizePcm16Gain(rawPcm)
             CallDiagLogger.log(
@@ -465,6 +567,20 @@ class ShizukuCallAudioManager(
                 onNoSpeech()
             }
         }
+    }
+
+    private fun ensurePersistentDeepgram(apiKey: String): DeepgramSttClient.LiveStream? {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) return null
+        val existing = sessionDeepgramStream
+        if (existing != null && existing.isHealthy() && sessionDeepgramKey == cleanKey) {
+            return existing
+        }
+        existing?.close()
+        val created = deepgramClient.openLiveStream(cleanKey)
+        sessionDeepgramStream = created
+        sessionDeepgramKey = cleanKey
+        return created
     }
 
     private fun openRxWithLogging(startIdx: Int): Boolean {
@@ -492,8 +608,11 @@ class ShizukuCallAudioManager(
     fun stopTelephonySession() {
         activeRxCandidateIdx = 0
         rxSpeechConfirmedForSession = false
-        stopPlayback()
+        stopPlayback(flushHardware = true)
         stopCapture()
+        sessionDeepgramStream?.close()
+        sessionDeepgramStream = null
+        sessionDeepgramKey = ""
         scope.launch(Dispatchers.IO) {
             sendCommand(ShizukuCallAudioDaemon.CMD_STOP_SESSION, ByteArray(0))
         }
@@ -660,6 +779,6 @@ class ShizukuCallAudioManager(
     companion object {
         private const val TAG = "CallAssistantShizuku"
         private const val SHIZUKU_PERMISSION_REQ_CODE = 4200
-        private const val PIPE_SLICE_BYTES = 24576
+        private const val PIPE_SLICE_BYTES = 3840 // 20ms @ 48kHz stereo PCM16 for FastMixer responsiveness
     }
 }

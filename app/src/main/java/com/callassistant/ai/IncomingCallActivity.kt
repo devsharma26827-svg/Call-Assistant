@@ -126,6 +126,7 @@ class IncomingCallActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.callassistant.ai.ui.DisplayRefreshHelper.enableHighRefreshRate(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -164,6 +165,7 @@ class IncomingCallActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.callassistant.ai.ui.DisplayRefreshHelper.enableHighRefreshRate(this)
         CallOverlayStateHolder.setCallActivityForeground(true)
     }
 
@@ -828,7 +830,13 @@ private fun OneDialerCallControlPanel(
 ) {
     val haptic = LocalHapticFeedback.current
     var moreOpen by remember { mutableStateOf(false) }
-    var ending by remember { mutableStateOf(false) }
+    var ending by remember(callState.phoneNumber, callState.state, callState.isOnHold) { mutableStateOf(false) }
+    LaunchedEffect(ending) {
+        if (ending) {
+            kotlinx.coroutines.delay(1500L)
+            ending = false
+        }
+    }
     val moreAnchor = remember { FloatingMenuAnchor() }
 
     val panelHeight by animateDpAsState(

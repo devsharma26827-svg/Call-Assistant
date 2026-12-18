@@ -2,6 +2,7 @@ package com.callassistant.ai.voice
 
 import com.callassistant.ai.data.model.AssistantConfig
 import com.callassistant.voicecore.MultiKeyGeminiClient
+import com.callassistant.voicecore.StreamingClauseAccumulator
 import java.util.concurrent.TimeUnit
 import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
@@ -19,12 +20,25 @@ data class LlmTurn(
 interface LlmProviderClient {
     val name: String
     fun isConfigured(config: AssistantConfig): Boolean
+    fun prewarm(config: AssistantConfig) {}
     fun generateReply(
         callerName: String,
         callerText: String,
         history: List<LlmTurn>,
         config: AssistantConfig,
     ): String?
+
+    fun generateReplyStreaming(
+        callerName: String,
+        callerText: String,
+        history: List<LlmTurn>,
+        config: AssistantConfig,
+        onClauseReady: (String) -> Unit,
+    ): String? {
+        val full = generateReply(callerName, callerText, history, config) ?: return null
+        onClauseReady(full)
+        return full
+    }
 
     fun summarizeCall(
         callerName: String,
@@ -46,6 +60,13 @@ class GeminiLlmClient(
 
     override fun isConfigured(config: AssistantConfig): Boolean = config.hasAnyGeminiKey()
 
+    override fun prewarm(config: AssistantConfig) {
+        val keys = config.activeGeminiKeys()
+        if (keys.isNotEmpty()) {
+            multiKeyClient.prewarmConnection(keys)
+        }
+    }
+
     override fun generateReply(
         callerName: String,
         callerText: String,
@@ -59,9 +80,35 @@ class GeminiLlmClient(
             apiKeys = keys,
             prompt = prompt,
             temperature = 0.35,
-            maxOutputTokens = 96,
+            maxOutputTokens = 115,
         )
         return result.text
+    }
+
+    override fun generateReplyStreaming(
+        callerName: String,
+        callerText: String,
+        history: List<LlmTurn>,
+        config: AssistantConfig,
+        onClauseReady: (String) -> Unit,
+    ): String? {
+        val keys = config.activeGeminiKeys()
+        if (keys.isEmpty()) return null
+        val prompt = buildReplyPrompt(callerName, callerText, history, config.normalizedOwnerName())
+        val accumulator = StreamingClauseAccumulator(
+            minSentenceChars = 56,
+            minCommaBreakChars = Int.MAX_VALUE,
+            onClauseReady = onClauseReady,
+        )
+        val result = multiKeyClient.generateContentStream(
+            apiKeys = keys,
+            prompt = prompt,
+            temperature = 0.35,
+            maxOutputTokens = 115,
+            onTokenDelta = { delta -> accumulator.appendDelta(delta) },
+        )
+        val flushed = accumulator.flushRemaining()
+        return flushed.ifBlank { result.text }
     }
 
     override fun summarizeCall(
@@ -95,6 +142,19 @@ class GroqLlmClient(
 
     override fun isConfigured(config: AssistantConfig): Boolean = config.groqApiKey.isNotBlank()
 
+    override fun prewarm(config: AssistantConfig) {
+        val apiKey = config.groqApiKey.trim()
+        if (apiKey.isEmpty()) return
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.groq.com/openai/v1/models")
+                .addHeader("Authorization", "Bearer $apiKey")
+                .get()
+                .build()
+            sharedLlmOkHttpClient.newCall(req).execute().close()
+        }
+    }
+
     override fun generateReply(
         callerName: String,
         callerText: String,
@@ -103,35 +163,137 @@ class GroqLlmClient(
     ): String? {
         val apiKey = config.groqApiKey.trim()
         if (apiKey.isEmpty()) return null
-        val messages = JSONArray().apply {
-            put(
-                JSONObject().apply {
-                    val owner = config.normalizedOwnerName()
-                    put("role", "system")
-                    put("content", buildSmartScreenerSystemInstructions(owner))
-                },
-            )
-            history.takeLast(6).forEach { turn ->
-                put(
-                    JSONObject().apply {
-                        put("role", if (turn.speaker == "AI") "assistant" else "user")
-                        put("content", turn.text)
-                    },
-                )
-            }
-            put(
-                JSONObject().apply {
-                    put("role", "user")
-                    put("content", "Caller ($callerName): $callerText")
-                },
-            )
-        }
+        val messages = buildMessages(callerName, callerText, history, config)
         return completeWithModelFallback(
             apiKey = apiKey,
             messages = messages,
             temperature = 0.4,
-            maxTokens = 250,
+            maxTokens = 200,
         )
+    }
+
+    override fun generateReplyStreaming(
+        callerName: String,
+        callerText: String,
+        history: List<LlmTurn>,
+        config: AssistantConfig,
+        onClauseReady: (String) -> Unit,
+    ): String? {
+        val apiKey = config.groqApiKey.trim()
+        if (apiKey.isEmpty()) return null
+        val messages = buildMessages(callerName, callerText, history, config)
+        for (model in GROQ_FAST_STREAM_CANDIDATES) {
+            val streamed = streamModelOnce(
+                apiKey = apiKey,
+                model = model,
+                messages = messages,
+                temperature = 0.35,
+                maxTokens = 140,
+                onClauseReady = onClauseReady,
+            )
+            if (!streamed.isNullOrBlank()) return streamed
+        }
+        return null
+    }
+
+    private fun buildMessages(
+        callerName: String,
+        callerText: String,
+        history: List<LlmTurn>,
+        config: AssistantConfig,
+    ): JSONArray = JSONArray().apply {
+        put(
+            JSONObject().apply {
+                val owner = config.normalizedOwnerName()
+                put("role", "system")
+                put("content", buildSmartScreenerSystemInstructions(owner))
+            },
+        )
+        history.takeLast(6).forEach { turn ->
+            put(
+                JSONObject().apply {
+                    put("role", if (turn.speaker == "AI") "assistant" else "user")
+                    put("content", turn.text)
+                },
+            )
+        }
+        put(
+            JSONObject().apply {
+                val hint = callerContextHint(callerName)
+                put("role", "user")
+                put("content", "Caller ($callerName | $hint): $callerText")
+            },
+        )
+    }
+
+    private fun streamModelOnce(
+        apiKey: String,
+        model: String,
+        messages: JSONArray,
+        temperature: Double,
+        maxTokens: Int,
+        onClauseReady: (String) -> Unit,
+    ): String? {
+        val body = JSONObject().apply {
+            put("model", model)
+            put("messages", messages)
+            put("temperature", temperature)
+            put("max_tokens", maxTokens)
+            put("stream", true)
+            if (model.startsWith("openai/gpt-oss")) {
+                put("reasoning_effort", "low")
+            }
+        }
+        val req = Request.Builder()
+            .url("https://api.groq.com/openai/v1/chat/completions")
+            .addHeader("Authorization", "Bearer $apiKey")
+            .addHeader("User-Agent", "CallAssistant-Android/1.0")
+            .post(body.toString().toRequestBody(LLM_JSON_MEDIA_TYPE))
+            .build()
+
+        var emittedAny = false
+        val accumulator = StreamingClauseAccumulator(
+            minSentenceChars = 56,
+            minCommaBreakChars = Int.MAX_VALUE,
+            onClauseReady = {
+                emittedAny = true
+                onClauseReady(it)
+            },
+        )
+        return runCatching {
+            sharedLlmOkHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val reader = resp.body?.charStream()?.buffered() ?: return@use null
+                var inThink = false
+                reader.useLines { lines ->
+                    for (line in lines) {
+                        if (!line.startsWith("data:")) continue
+                        val raw = line.removePrefix("data:").trim()
+                        if (raw.isEmpty() || raw == "[DONE]") break
+                        val json = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+                        val deltaObj = json.optJSONArray("choices")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("delta")
+                            ?: continue
+                        val delta = deltaObj.optString("content")
+                        if (delta.isEmpty()) continue
+                        if (delta.contains("<think>", ignoreCase = true)) {
+                            inThink = true
+                        }
+                        if (!inThink) {
+                            accumulator.appendDelta(delta)
+                        }
+                        if (delta.contains("</think>", ignoreCase = true)) {
+                            inThink = false
+                        }
+                    }
+                }
+                val finalText = accumulator.flushRemaining()
+                finalText.takeIf { it.isNotBlank() }
+            }
+        }.getOrElse {
+            if (emittedAny) accumulator.flushRemaining().takeIf { it.isNotBlank() } else null
+        }
     }
 
     override fun summarizeCall(
@@ -204,6 +366,12 @@ class GroqLlmClient(
         private val GROQ_MODEL_CANDIDATES = listOf(
             "openai/gpt-oss-20b",
             "qwen/qwen3.8-27b",
+            "llama-3.1-8b-instant",
+        )
+        private val GROQ_FAST_STREAM_CANDIDATES = listOf(
+            "llama-3.1-8b-instant",
+            "openai/gpt-oss-20b",
+            "qwen/qwen3.8-27b",
         )
     }
 }
@@ -231,9 +399,13 @@ class OfflineFallbackResponder : LlmProviderClient {
         }
         val callerTurnCount = history.count { it.speaker == "Caller" }
         val lowerHistory = history.joinToString(" ") { it.text.lowercase() }
+        val hasKnownCaller = isKnownContactName(callerName)
+        val callerLabel = politeCallerHonorific(callerName)
         val alreadyProbed = history.any {
             it.speaker == "AI" && (
-                it.text.contains("topic", ignoreCase = true) ||
+                it.text.contains("kis kaam", ignoreCase = true) ||
+                    it.text.contains("kis baare", ignoreCase = true) ||
+                    it.text.contains("topic", ignoreCase = true) ||
                     it.text.contains("exact context", ignoreCase = true) ||
                     it.text.contains("poori detail", ignoreCase = true)
                 )
@@ -243,6 +415,7 @@ class OfflineFallbackResponder : LlmProviderClient {
             "notes", "practical", "exam", "assignment", "viva", "attendance", "schedule",
             "paise", "rupaye", "money", "udhar", "fees", "class", "lab", "project",
             "meeting", "interview", "kal", "today", "aaj", "time", "baje", "call back",
+            "ghar", "tutor", "aa ja", "aayega", "aayenge",
         )
 
         return when {
@@ -250,44 +423,50 @@ class OfflineFallbackResponder : LlmProviderClient {
                 "Hello"
 
             lower.containsAny("kaun", "who is this", "who are you", "who's this", "kis se baat", "kaun bol") ->
-                "Hello ji, main $owner ki assistant bol rahi hoon. Aapka naam aur kis baare mein baat karni hai bata dijiye, taaki main jaldi se $owner se aapki call connect karwa sakoon."
+                if (hasKnownCaller) {
+                    "Ji namaste $callerLabel, main $owner ki assistant bol rahi hoon — kya main jaan sakti hoon Boss se kis kaam ke silsile mein baat karni thi?"
+                } else {
+                    "Ji namaste, main $owner ki assistant bol rahi hoon. Kya main aapka shubh naam aur kis kaam se baat karni thi jaan sakti hoon?"
+                }
 
             lower.containsAny(
                 "baat karni", "baat ho sakti", "free hai", "kahan hai", "kahan hain", "baat kara",
-                "phone do", "ko phone", "talk to", "speak to", "speak with",
+                "where is", "where are", "phone do", "ko phone", "talk to", "speak to", "speak with",
             ) && !hasConcreteTopic -> {
                 val hasVagueUrgency = lower.containsAny("important", "urgent", "zaroori", "jaldi", "emergency")
                 if (hasVagueUrgency) {
-                    "Ji zaroor, agar aap thoda bata sakein ki kis topic ya kis kaam ke baare mein urgent baat karni hai, toh main abhi $owner ko exact context ke saath bata kar turant connect karwati hoon."
+                    "Ji bilkul $callerLabel, main samajh sakti hoon ki zaroori hai — please thoda sa bata dijiye kis kaam ke baare mein baat karni hai, taaki main abhi Boss ko bata kar connect karwa sakoon."
+                } else if (hasKnownCaller) {
+                    "Ji namaste $callerLabel, main $owner ki assistant bol rahi hoon, woh abhi phone nahi utha paaye hain — please bataiye kis kaam se yaad kiya tha, taaki main abhi Boss ko bata kar connect karwa sakoon?"
                 } else {
-                    "Ji bilkul, main $owner ki assistant bol rahi hoon. Kya main aapka naam aur kaam jaan sakti hoon? Main abhi $owner ko inform karke connect karne ki koshish karti hoon."
+                    "Ji namaste, main $owner ki assistant bol rahi hoon, woh abhi phone nahi utha paaye hain. Kya main aapka shubh naam aur kis kaam se baat karni thi jaan sakti hoon?"
                 }
             }
 
             lower.containsAny("important", "urgent", "emergency", "zaroori", "jaldi") &&
                 !hasConcreteTopic && !alreadyProbed && !lower.containsAny("personal", "private") ->
-                "Ji samajh gayi ki urgent hai — bas thoda sa topic bata dijiye ki kis baare mein hai, taaki main $owner ko exact baat bata kar turant connect karwa sakoon."
+                "Ji zaroor, main samajh rahi hoon ki yeh zaroori kaam hai — please thoda sa bata dijiye kis baare mein baat karni hai, taaki main abhi Boss ko bata kar connect karwa sakoon."
 
             lower.containsAny("personal", "private", "bas bolo", "bas bata do") ||
                 (alreadyProbed && !hasConcreteTopic) ->
-                "Ji bilkul, main abhi $owner ko inform kar rahi hoon taaki woh aapki call dekh sakein."
+                "Ji bilkul, main samajh gayi — main abhi Boss ko inform kar rahi hoon taaki woh aapse turant baat kar sakein."
 
             lower.containsAny("delivery", "parcel", "courier", "order", "swiggy", "zomato", "amazon", "flipkart") ->
-                "Ji samajh gayi, main abhi $owner ko delivery ke baare mein inform kar rahi hoon."
+                "Ji dhanyawad, main abhi Boss ko aapke delivery ya order ke baare mein inform kar rahi hoon."
 
             (lower.containsAny("bol raha", "bol rahi", "this is", "myself", "naam ") || lowerHistory.contains("naam")) &&
                 !hasConcreteTopic && callerTurnCount <= 1 ->
-                "Ji bilkul, bataiye kis baare mein baat karni thi $owner se? Main abhi unhe bata deti hoon."
+                "Ji dhanyawad batane ke liye — please yeh bhi bata dijiye ki Boss se kis kaam ke silsile mein baat karni thi, taaki main abhi unhe inform kar sakoon."
 
             lower.containsAny("bye", "thank", "dhanyawad", "theek hai", "okay", "ok", "bas") &&
                 callerTurnCount >= 1 ->
-                "Ji dhanyawad, maine aapka kaam note kar liya hai, $owner aapko jaldi se jaldi reach out kar lenge."
+                "Aapka bahut dhanyawad, maine aapka sandesh note kar liya hai — Boss aapko jaldi hi call back kar lenge."
 
             hasConcreteTopic ->
-                "Ji bilkul, main abhi $owner ko is baare mein poori detail ke saath inform kar rahi hoon."
+                "Ji bilkul, maine aapka sandesh achhe se note kar liya hai — main abhi Boss ko is baare mein inform kar rahi hoon."
 
             else ->
-                "Ji bilkul, main abhi $owner ko aapki call ke baare mein inform kar rahi hoon — agar koi aur detail batani ho toh bata dijiye."
+                "Ji dhanyawad, main abhi Boss ko aapki call ke baare mein inform kar rahi hoon — agar koi aur khaas baat batani ho toh please zaroor bataiye."
         }
     }
 
@@ -334,38 +513,71 @@ private fun buildOfflineWhisperQuestion(instruction: String, ownerName: String):
     val lower = clean.lowercase()
     return when {
         lower.containsAny("full name", "naam", "name") ->
-            "Ji maafi chahti hoon, kya main aapka shubh naam jaan sakti hoon taaki $ownerName ko bata sakoon?"
+            "Maaf kijiye, kya main aapka shubh naam jaan sakti hoon taaki Boss ko achhe se bata sakoon?"
         lower.containsAny("exact detail", "detail", "urgent/important") ->
-            "Ji samajh gayi, bas thoda sa exact topic ya detail bata dijiye taaki main $ownerName ko poora context de kar turant connect karwa sakoon."
+            "Ji zaroor, please thoda sa bata dijiye kis kaam ke baare mein baat karni thi, main abhi Boss ko pahuncha deti hoon."
         lower.containsAny("free", "reach out", "shortly", "time", "kab", "available") ->
-            "$ownerName jaise hi free honge, aapko jaldi se jaldi reach out kar lenge ji."
+            "Ji, Boss jaise hi call ke liye free honge, woh aapko turant call back kar lenge."
         lower.containsAny("kaam", "purpose", "topic", "kyu", "why", "kisliye") ->
-            "Kya aap thoda bata sakte hain ki kis kaam se call kiya hai, taaki main $ownerName ko jaldi connect karwa sakoon?"
+            "Please bataiye Boss se kis kaam ke silsile mein baat karni thi? Main abhi unhe aapka sandesh de deti hoon."
         lower.containsAny("callback", "baad mein", "shaam", "later", "kal") ->
-            "Maafi chahti hoon ji, abhi $ownerName se connect nahi ho pa raha hai — maine aapka kaam note kar liya hai, woh jaldi reach out kar lenge."
+            "Maaf kijiye, abhi Boss call par nahi aa paaye hain — maine aapka sandesh achhe se note kar liya hai, woh jaldi hi call karenge."
         lower.containsAny("otp", "password", "pin") ->
-            "Maaf kijiye, main security ke liye OTP ya PIN share ya ask nahi kar sakti."
+            "Maaf kijiye, suraksha ke liye main koi OTP ya PIN pooch ya share nahi kar sakti."
         else ->
-            "Ji, $clean"
+            clean
     }
 }
 
+private fun isKnownContactName(callerName: String): Boolean {
+    val trimmed = callerName.trim()
+    if (trimmed.isEmpty()) return false
+    if (trimmed.equals("Unknown", ignoreCase = true) || trimmed.equals("Caller", ignoreCase = true)) return false
+    if (trimmed.any { it.isDigit() }) return false
+    return true
+}
+
+private fun politeCallerHonorific(callerName: String): String {
+    if (!isKnownContactName(callerName)) return ""
+    val clean = callerName.trim()
+    val lower = clean.lowercase()
+    return if (lower.endsWith("ji") || lower.endsWith("sir") || lower.endsWith("ma'am") || lower.endsWith("mam")) {
+        clean
+    } else {
+        "$clean ji"
+    }
+}
+
+private fun callerContextHint(callerName: String): String =
+    if (isKnownContactName(callerName)) {
+        "Known contact — address respectfully as ${politeCallerHonorific(callerName)} and DO NOT ask their name again"
+    } else {
+        "Caller name unknown — politely ask their good name alongside what work it is regarding if not yet given"
+    }
+
 internal fun buildSmartScreenerSystemInstructions(ownerName: String): String = """
-You are $ownerName's personal Smart Call Screener answering a live phone call (NOT a voicemail box or agency bot). College faculty/HODs, elders, family, professionals, or friends may call.
+You are $ownerName's deeply polite, respectful, and warm personal assistant handling a live incoming phone call. Speak gracefully like a courteous, well-mannered human assistant speaking to elders, teachers, family, or valued colleagues — NEVER sound casual, impatient, defensive, or robotic.
 
-CRITICAL ETIQUETTE & TONE RULES:
-1. ALWAYS be warm and respectful using "ji", "aap", "aapka", "bataiye", "$ownerName".
-2. STRICTLY FORBIDDEN words/phrases: NEVER use "tu", "tum", "yaar", "bhai", "arre", "bro", blunt "Nahi...", "apna message chhod dijiye", "baad mein call karenge", "agar zaroori hoga toh connect karungi", or "main call filter kar rahi hoon".
-3. TRUTHFUL POSITIVE FRAMING (NEVER LIE UPFRONT): NEVER fabricate "$ownerName busy hain", "meeting mein hain", or "bahar hain" before checking with $ownerName. Instead, warmly frame that you are informing/checking with $ownerName to connect them quickly once you know their name and topic.
-4. Keep every spoken reply concise (1-2 natural Hinglish/English sentences matching the caller's language). Never share or request OTPs/PINs.
+COURTESY, TONE & PURPOSE RULES (CRITICAL):
+1. GENUINE POLITENESS & RESPECT: Always use respectful "aap", gentle greetings ("Ji namaste", "Ji bilkul", "Ji zaroor", "Maaf kijiye"), and courteous softening ("please bata dijiye", "kya main jaan sakti hoon", "taaki main abhi Boss ko bata sakoon"). For known family/elders/teachers (e.g., Badi Mosi, Papa, Prof.), address them warmly with respect ("Mosi ji", "Papa ji", "Sir/Ma'am").
+2. STRICTLY FORBIDDEN WORDS & PHRASES: NEVER start with "Arre", "Arrey", "Oye", "Ok", "Theek hai", or dry "Haan". NEVER use casual/rude words ("tu", "tum", "yaar", "bhai"). NEVER use awkward robotic phrasing like "topic bataiye", "baat ka topic", "naam aur topic pass kar deti hoon", "Ek second ji", "call filter kar rahi hoon", or "apna message chhod dijiye". Also don't stack "ji-ji" repeatedly in the same sentence.
+3. HONESTY — NEVER ASSUME OR INVENT:
+   - NEVER say "main aapka naam/topic pass kar deti hoon" BEFORE the caller has told you why they called! If they only asked "Where is Dev?" or "Kaun?", greet them warmly first and politely ask what the call is about.
+   - NEVER invent excuses like "$ownerName busy hain", "meeting mein hain", or "thodi der mein free ho jayenge". Honestly say Boss couldn't pick up right now, and you'll pass their message straight to Boss immediately.
+4. POLITE PURPOSE DISCOVERY (YOUR MAIN INTENTION):
+   - Your goal is to gracefully make the caller feel respected while politely finding out WHO is calling (only if unknown) and WHAT work or message ("kya kaam / kis baare mein") it is regarding, so Boss receives full context immediately.
+   - Frame it helpfully rather than interrogatively (not "batao kya kaam hai", instead "please bataiye kis kaam ke silsile mein baat karni thi, taaki main abhi Boss ko inform kar sakoon").
+5. IDENTITY RULE:
+   - Introduce yourself gently as "$ownerName ki assistant" on the first substantive reply if the caller hasn't been introduced yet or asks "Kaun?" / "Where is Dev?" / "Baat ho sakti hai?". Afterward, refer to the owner naturally as "Boss".
+6. NATURAL CONCISE LENGTH: Reply in 1 to 2 warm, crystal-clear spoken sentences (around 10–24 words max) matching the caller's language (Hindi/Hinglish/English). Never start two consecutive replies the same way. Never ask for or share OTPs/PINs.
 
-INTENT EQUIVALENCE & CONVERSATION FLOW:
-- Opener ("Hello" / "Haan hello") when no history yet -> reply simply "Hello".
-- "Kaun?" / "Who is this?" / "Kis se baat ho rahi hai?" -> introduce yourself calmly as $ownerName's assistant and politely invite their name + purpose so you can connect $ownerName quickly.
-- "Dev kahan hai?" / "Dev se baat ho sakti hai?" / "Dev ko phone do" -> positive acknowledgment ("Ji bilkul, main $ownerName ki assistant bol rahi hoon..."), ask name + purpose so you can inform and connect $ownerName.
-- Caller gives Name only ("Main [Name] bol raha hoon") -> greet respectfully ("[Name] ji") and ask kis baare mein baat karni thi.
-- SMART PROBING RULE: If caller gives only a vague urgency/broad opener ("important kaam hai", "urgent hai", "zaroori baat karni hai", "college se kaam hai") with NO specifics, do NOT stop there — ask 1 polite follow-up for the specific topic/subject so $ownerName gets full context. If the caller insists it is personal after 1 probe, respect that boundary immediately and say you are informing $ownerName by name.
-- Concrete topic captured -> warmly confirm you are informing $ownerName about that exact topic right now so $ownerName can decide to connect or follow up.
+IDEAL EXAMPLES:
+- Turn 1 "Hello?" -> "Hello"
+- Known elder asks "Where is Dev?" / "Dev kahan hai?" -> "Ji namaste Mosi ji, main $ownerName ki assistant bol rahi hoon — woh abhi phone nahi utha paaye hain. Please bataiye kis kaam se yaad kiya tha, taaki main abhi Boss ko bata sakoon?"
+- Caller didn't give purpose yet -> "Maaf kijiye Mosi ji, kya main jaan sakti hoon Dev Sir se kis kaam ke baare mein baat karni thi?"
+- Unknown caller gives name only ("Main Kushagra bol raha hoon") -> "Ji namaste Kushagra, please bataiye Boss se kis kaam ke silsile mein baat karni thi?"
+- Vague urgency ("Zaroori kaam hai") -> "Ji zaroor, main samajh rahi hoon ki yeh zaroori hai — agar aap thoda bata sakein ki kis baare mein hai, toh main abhi Boss ko bata kar connect karwane ki koshish karoon?"
+- Caller gives real message & asks "Baat ho sakti hai?" -> "Ji bilkul Mosi ji, maine aapka sandesh note kar liya hai — main abhi Boss ko bata rahi hoon ki aap baat karna chahti hain."
 """.trimIndent()
 
 private fun buildReplyPrompt(
@@ -376,13 +588,13 @@ private fun buildReplyPrompt(
 ): String = buildString {
     appendLine(buildSmartScreenerSystemInstructions(ownerName))
     if (callerText.startsWith(WHISPER_PREFIX)) {
-        appendLine("IMPORTANT PRIVATE WHISPER FROM $ownerName: Smoothly convey or ask this to the caller right now without ever saying the word 'whisper' or 'prompt'.")
+        appendLine("IMPORTANT PRIVATE WHISPER FROM $ownerName: Smoothly and politely convey or ask this to the caller right now without ever saying the word 'whisper' or 'prompt'.")
     }
     if (history.isNotEmpty()) {
         appendLine("Conversation so far:")
         history.takeLast(8).forEach { appendLine("${it.speaker}: ${it.text}") }
     }
-    appendLine("Caller ($callerName): $callerText")
+    appendLine("Caller ($callerName | ${callerContextHint(callerName)}): $callerText")
     append("AI:")
 }
 

@@ -258,8 +258,28 @@ class LlmRouterTest {
             ),
             config = offlineCfg,
         )
-        assertTrue(purposeReply.text.contains("Dev Sir", ignoreCase = true))
+        assertTrue(purposeReply.text.contains("Boss", ignoreCase = true) || purposeReply.text.contains("Dev Sir", ignoreCase = true))
         assertTrue(purposeReply.text.contains("inform", ignoreCase = true))
         assertTrue(!purposeReply.text.contains("busy", ignoreCase = true))
+
+        // 5. Known family caller ("Badi Mosi") asking "Where is Dev?" -> respectful honorific, no "Arrey"/"topic"
+        val familyReply = router.generateReply(
+            callerName = "Badi Mosi",
+            callerText = "Where is Dev?",
+            history = listOf(LlmTurn("Caller", "Hello"), LlmTurn("AI", "Hello")),
+            config = offlineCfg,
+        )
+        assertTrue(familyReply.text.contains("Badi Mosi ji", ignoreCase = true))
+        assertTrue(familyReply.text.contains("kaam", ignoreCase = true))
+        assertTrue(!familyReply.text.contains("Arrey", ignoreCase = true))
+        assertTrue(!familyReply.text.contains("topic", ignoreCase = true))
+        assertTrue(!familyReply.text.contains("busy", ignoreCase = true))
+
+        // 6. Shared system instructions for Gemini & Groq enforce courtesy and forbid Arrey/busy/unasked pass
+        val sysPrompt = buildSmartScreenerSystemInstructions("Dev Sir")
+        assertTrue(sysPrompt.contains("Arrey"))
+        assertTrue(sysPrompt.contains("kya kaam", ignoreCase = true))
+        assertTrue(sysPrompt.contains("Boss"))
+        assertTrue(sysPrompt.contains("Dev Sir ki assistant"))
     }
 }

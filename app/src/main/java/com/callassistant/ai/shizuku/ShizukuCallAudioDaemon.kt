@@ -40,11 +40,14 @@ object ShizukuCallAudioDaemon {
     const val CMD_EXIT: Byte = 6
     const val CMD_START_RX: Byte = 7
     const val CMD_STOP_RX: Byte = 8
+    const val CMD_FLUSH_TX: Byte = 9
+    const val CMD_PAUSE_RX: Byte = 10
 
     private var appContext: Context? = null
     private var audioTrack: AudioTrack? = null
     private var audioRecord: AudioRecord? = null
     private var audioRecordStereo: Boolean = false
+    private var activeRxCandidateIdxLoaded: Int = -1
     private var activeRxLabel: String = "none"
 
     private data class RxCandidate(
@@ -151,6 +154,20 @@ object ShizukuCallAudioDaemon {
 
                 CMD_STOP_RX -> {
                     stopRx()
+                    output.writeByte(1)
+                    output.writeInt(0)
+                    output.flush()
+                }
+
+                CMD_FLUSH_TX -> {
+                    val ok = flushTx()
+                    output.writeByte(if (ok) 1 else 0)
+                    output.writeInt(0)
+                    output.flush()
+                }
+
+                CMD_PAUSE_RX -> {
+                    pauseAndDrainRx()
                     output.writeByte(1)
                     output.writeInt(0)
                     output.flush()
@@ -280,11 +297,12 @@ object ShizukuCallAudioDaemon {
         if (!audioRecordStereo) {
             if (audioRecordRateHz == 48000) {
                 val buf48 = ByteArray(mono16kSize * 3)
-                val read = runCatching { rec.read(buf48, 0, buf48.size) }.getOrDefault(-1)
-                if (read < 6) {
-                    if (read < 0) stopRx()
+                val read = runCatching { rec.read(buf48, 0, buf48.size, AudioRecord.READ_NON_BLOCKING) }.getOrDefault(-1)
+                if (read < 0) {
+                    stopRx()
                     return ByteArray(0)
                 }
+                if (read < 6) return ByteArray(0)
                 val outFrames = read / 6
                 val out = ByteArray(outFrames * 2)
                 for (f in 0 until outFrames) {
@@ -295,21 +313,23 @@ object ShizukuCallAudioDaemon {
                 return out
             }
             val buf = ByteArray(mono16kSize)
-            val read = runCatching { rec.read(buf, 0, buf.size) }.getOrDefault(-1)
-            if (read <= 0) {
-                if (read < 0) stopRx()
+            val read = runCatching { rec.read(buf, 0, buf.size, AudioRecord.READ_NON_BLOCKING) }.getOrDefault(-1)
+            if (read < 0) {
+                stopRx()
                 return ByteArray(0)
             }
+            if (read == 0) return ByteArray(0)
             return if (read == buf.size) buf else buf.copyOf(read)
         }
 
         // Stereo capture: pick the channel (L vs R) with stronger energy so a muted mic channel never zeros out downlink.
         val stereoBuf = ByteArray(mono16kSize * 2)
-        val read = runCatching { rec.read(stereoBuf, 0, stereoBuf.size) }.getOrDefault(-1)
-        if (read < 4) {
-            if (read < 0) stopRx()
+        val read = runCatching { rec.read(stereoBuf, 0, stereoBuf.size, AudioRecord.READ_NON_BLOCKING) }.getOrDefault(-1)
+        if (read < 0) {
+            stopRx()
             return ByteArray(0)
         }
+        if (read < 4) return ByteArray(0)
         val frames = read / 4
         var energyL = 0L
         var energyR = 0L
@@ -331,11 +351,36 @@ object ShizukuCallAudioDaemon {
         return out
     }
 
+    private fun flushTx(): Boolean {
+        val track = audioTrack ?: return false
+        return runCatching {
+            track.pause()
+            track.flush()
+            track.play()
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun pauseAndDrainRx() {
+        val rec = audioRecord ?: return
+        runCatching {
+            if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                rec.stop()
+            }
+            val drain = ByteArray(4096)
+            var rounds = 0
+            while (rounds < 16 && rec.read(drain, 0, drain.size, AudioRecord.READ_NON_BLOCKING) > 0) {
+                rounds++
+            }
+        }
+    }
+
     private fun stopRx() {
         runCatching { audioRecord?.stop() }
         runCatching { audioRecord?.release() }
         audioRecord = null
         audioRecordStereo = false
+        activeRxCandidateIdxLoaded = -1
         activeRxLabel = "none"
     }
 
@@ -370,15 +415,18 @@ object ShizukuCallAudioDaemon {
             .build()
 
         val minBuf = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
-            .coerceAtLeast(16384)
+            .coerceAtLeast(8192)
 
         val track = runCatching {
-            AudioTrack.Builder()
+            val builder = AudioTrack.Builder()
                 .setAudioAttributes(attrs)
                 .setAudioFormat(format)
                 .setBufferSizeInBytes(minBuf)
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            }
+            builder.build()
         }.getOrNull() ?: return null
 
         if (track.state != AudioTrack.STATE_INITIALIZED) {
@@ -393,11 +441,28 @@ object ShizukuCallAudioDaemon {
 
     @SuppressLint("MissingPermission")
     private fun openRxCandidate(startIdx: Int): Pair<Int, String> {
+        val safeStart = startIdx.coerceIn(0, rxCandidates.lastIndex)
+        val existingRec = audioRecord
+        if (existingRec != null && activeRxCandidateIdxLoaded == safeStart && existingRec.state == AudioRecord.STATE_INITIALIZED) {
+            val restarted = runCatching {
+                if (existingRec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    existingRec.startRecording()
+                }
+                existingRec.recordingState == AudioRecord.RECORDSTATE_RECORDING
+            }.getOrDefault(false)
+            if (restarted) {
+                val drain = ByteArray(4096)
+                var rounds = 0
+                while (rounds < 8 && existingRec.read(drain, 0, drain.size, AudioRecord.READ_NON_BLOCKING) > 0) {
+                    rounds++
+                }
+                return safeStart to activeRxLabel
+            }
+        }
         stopRx()
         val am = audioManager()
         val telephonyIn = am?.getDevices(AudioManager.GET_DEVICES_INPUTS)
             ?.firstOrNull { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
-        val safeStart = startIdx.coerceIn(0, rxCandidates.lastIndex)
 
         for (i in safeStart until rxCandidates.size) {
             val cand = rxCandidates[i]
@@ -435,6 +500,7 @@ object ShizukuCallAudioDaemon {
                     audioRecord = rec
                     audioRecordStereo = cand.stereo
                     audioRecordRateHz = cand.rateHz
+                    activeRxCandidateIdxLoaded = i
                     activeRxLabel = "${cand.label}(dev=${min(routed, 99)},mode=$mode)"
                     return i to activeRxLabel
                 }

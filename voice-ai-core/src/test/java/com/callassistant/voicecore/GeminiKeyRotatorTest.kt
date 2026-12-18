@@ -61,6 +61,35 @@ class GeminiKeyRotatorTest {
         assertEquals("Groq", rotator.currentSnapshot().activeProviderLabel)
     }
 
+    @Test
+    fun `cycles unlimited keys 1 to 2 to 3 to 4 and wraps back to 1 before fallback`() {
+        var now = 1_000L
+        val rotator = GeminiKeyRotator(cooldownMillis = 30_000L, timeProvider = { now })
+        val keys = listOf("k1", "k2", "k3", "k4")
+        var failKey: String? = null
+
+        val client = MultiKeyGeminiClient(rotator = rotator) { apiKey, _ ->
+            if (apiKey == failKey) GeminiHttpOutcome(429, """{"error":"quota"}""")
+            else GeminiHttpOutcome(200, fakeGeminiOk("ok-$apiKey"))
+        }
+
+        // Start on k1
+        assertEquals(1, client.generateContent(keys, "p1").slotUsed)
+        // Limit k1 -> moves to k2
+        failKey = "k1"
+        assertEquals(2, client.generateContent(keys, "p2").slotUsed)
+        // Limit k2 -> moves to k3
+        failKey = "k2"
+        assertEquals(3, client.generateContent(keys, "p3").slotUsed)
+        // Limit k3 -> moves to k4
+        failKey = "k3"
+        assertEquals(4, client.generateContent(keys, "p4").slotUsed)
+        // Cooldown expires on k1..k3 while k4 hits limit -> wraps back 4 -> 1!
+        now += 35_000L
+        failKey = "k4"
+        assertEquals(1, client.generateContent(keys, "p5").slotUsed)
+    }
+
     private fun fakeGeminiOk(text: String): String =
         JSONObject().put(
             "candidates",

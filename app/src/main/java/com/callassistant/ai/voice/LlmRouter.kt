@@ -25,6 +25,65 @@ class LlmRouter(
     private val groqClient: LlmProviderClient = GroqLlmClient(),
     private val offlineClient: LlmProviderClient = OfflineFallbackResponder(),
 ) {
+    fun prewarmConnections(config: AssistantConfig) {
+        val chain = orderedClients(config)
+        for (client in chain) {
+            if (client.isConfigured(config)) {
+                runCatching { client.prewarm(config) }
+            }
+        }
+    }
+
+    fun generateReplyStreaming(
+        callerName: String,
+        callerText: String,
+        history: List<LlmTurn>,
+        config: AssistantConfig,
+        onClauseReady: (String) -> Unit,
+    ): LlmReply {
+        val chain = orderedClients(config)
+        for (client in chain) {
+            if (!client.isConfigured(config)) continue
+            var emittedFromClient = false
+            val streamedParts = StringBuilder()
+            val reply = runCatching {
+                client.generateReplyStreaming(callerName, callerText, history, config) { clause ->
+                    if (clause.isNotBlank()) {
+                        emittedFromClient = true
+                        if (streamedParts.isNotEmpty()) streamedParts.append(' ')
+                        streamedParts.append(clause)
+                        onClauseReady(clause)
+                    }
+                }
+            }.getOrNull()
+            if (!reply.isNullOrBlank()) {
+                return LlmReply(text = reply.trim(), providerName = client.name)
+            }
+            if (emittedFromClient && streamedParts.isNotEmpty()) {
+                return LlmReply(text = streamedParts.toString().trim(), providerName = client.name)
+            }
+        }
+        val fallback = offlineClient.generateReply(callerName, callerText, history, config)
+            ?: "Ji samajh gayi, aapka message note kar liya hai."
+        onClauseReady(fallback)
+        return LlmReply(text = fallback, providerName = offlineClient.name)
+    }
+
+    fun generateWhisperPromptReplyStreaming(
+        callerName: String,
+        whisperInstruction: String,
+        history: List<LlmTurn>,
+        config: AssistantConfig,
+        onClauseReady: (String) -> Unit,
+    ): LlmReply =
+        generateReplyStreaming(
+            callerName = callerName,
+            callerText = "$WHISPER_PREFIX ${whisperInstruction.trim()}",
+            history = history,
+            config = config,
+            onClauseReady = onClauseReady,
+        )
+
     fun generateReply(
         callerName: String,
         callerText: String,
